@@ -1,0 +1,11 @@
+# Active only with the "dev" profile:  mvn -pl order-service spring-boot:run -Dspring-boot.run.profiles=dev
+# Exposes introspection endpoints that are great for learning and dangerous in production.
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,beans,conditions,configprops,mappings
+
+logging:
+  level:
+    com.stocks: DEBUG

@@ -1,0 +1,29 @@
+package com.stocks.order.service;
+
+/** Business exceptions. The API layer maps each one to an HTTP status in ApiExceptionHandler. */
+public final class OrderExceptions {
+
+    private OrderExceptions() {
+    }
+
+    /** The request is well-formed but breaks a business rule (unknown symbol, bad tick size...). → 400 */
+    public static class OrderRejectedException extends RuntimeException {
+        public OrderRejectedException(String message) {
+            super(message);
+        }
+    }
+
+    /** No such order, or it belongs to someone else (we don't reveal which). → 404 */
+    public static class OrderNotFoundException extends RuntimeException {
+        public OrderNotFoundException(long id) {
+            super("order " + id + " not found");
+        }
+    }
+
+    /** The order is already filled, cancelled or expired. → 409 */
+    public static class OrderNotCancellableException extends RuntimeException {
+        public OrderNotCancellableException(long id, Object status) {
+            super("order " + id + " cannot be cancelled in status " + status);
+        }
+    }
+}

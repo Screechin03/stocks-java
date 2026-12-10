@@ -13,22 +13,43 @@
 
   <modules>
     <module>engine</module>
+    <module>order-service</module>
   </modules>
 
   <properties>
     <maven.compiler.release>21</maven.compiler.release>
+    <!--
+      Keep method parameter NAMES in the .class files. Spring needs them to bind @PathVariable long id to "{id}".
+      spring-boot-starter-parent sets this for you; we import the BOM instead of using that parent, so we set it ourselves.
+    -->
+    <maven.compiler.parameters>true</maven.compiler.parameters>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <spring-boot.version>4.2.0</spring-boot.version>
   </properties>
 
   <!-- Sets VERSIONS in one place. It does NOT add any dependency to a module. -->
   <dependencyManagement>
     <dependencies>
+      <!--
+        Spring Boot's BOM: a tested-together set of versions for ~hundreds of libraries
+        (Spring, Jackson, Tomcat, JUnit, Kafka, MySQL driver...). We IMPORT it instead of using
+        spring-boot-starter-parent as our <parent>, because Maven allows only one parent and ours
+        is this file. It also manages JUnit now, so the engine gets JUnit's version from here too
+        (importing a BOM adds no Spring jars to the engine: it only pins versions).
+      -->
       <dependency>
-        <groupId>org.junit</groupId>
-        <artifactId>junit-bom</artifactId>
-        <version>5.11.4</version>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-dependencies</artifactId>
+        <version>${spring-boot.version}</version>
         <type>pom</type>
         <scope>import</scope>
+      </dependency>
+
+      <!-- Our own modules, so children can depend on each other without repeating the version -->
+      <dependency>
+        <groupId>com.stocks</groupId>
+        <artifactId>engine</artifactId>
+        <version>${project.version}</version>
       </dependency>
     </dependencies>
   </dependencyManagement>
@@ -40,7 +61,13 @@
         <plugin>
           <groupId>org.apache.maven.plugins</groupId>
           <artifactId>maven-surefire-plugin</artifactId>
-          <version>3.5.2</version>
+          <version>3.6.1</version>
+        </plugin>
+        <!-- Builds the runnable "fat jar" and provides `mvn spring-boot:run` -->
+        <plugin>
+          <groupId>org.springframework.boot</groupId>
+          <artifactId>spring-boot-maven-plugin</artifactId>
+          <version>${spring-boot.version}</version>
         </plugin>
       </plugins>
     </pluginManagement>

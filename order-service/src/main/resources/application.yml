@@ -1,0 +1,23 @@
+# Shared config for every environment. Profile files (application-dev.yml) override keys from here.
+spring:
+  application:
+    name: order-service
+  mvc:
+    problemdetails:
+      enabled: true   # framework errors (bad JSON, @Valid failures) use the same RFC 9457 format as ours
+
+server:
+  port: 8081
+  shutdown: graceful  # on SIGTERM: stop taking requests, finish in-flight ones, then run @PreDestroy
+
+# Bound to ExchangeProperties (relaxed binding: tick-size-paise -> tickSizePaise)
+exchange:
+  symbols: [RELIANCE, TCS, INFY, HDFCBANK]
+  tick-size-paise: 5        # ₹0.05
+  max-quantity: 100000
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
