@@ -12,7 +12,9 @@
   <packaging>pom</packaging>
 
   <modules>
+    <module>contracts</module>
     <module>engine</module>
+    <module>engine-service</module>
     <module>order-service</module>
   </modules>
 
@@ -49,6 +51,11 @@
       <dependency>
         <groupId>com.stocks</groupId>
         <artifactId>engine</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.stocks</groupId>
+        <artifactId>contracts</artifactId>
         <version>${project.version}</version>
       </dependency>
     </dependencies>

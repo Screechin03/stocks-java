@@ -1,24 +1,23 @@
 package com.stocks.order.service;
 
-import com.stocks.engine.CancelResult;
-import com.stocks.engine.MatchResult;
-import com.stocks.engine.Trade;
+import com.stocks.contracts.EngineEvent;
+import com.stocks.contracts.EngineEvent.OrderUpdated;
+import com.stocks.contracts.EngineEvent.TradeExecuted;
 import com.stocks.order.domain.OrderStatus;
-import com.stocks.order.matching.EngineEventListener;
 import org.springframework.stereotype.Component;
 
 import java.time.Clock;
 import java.time.Instant;
 
 /**
- * Turns engine output into order status changes.
+ * Applies engine events to orders. Idempotent: applying the same event twice, or an older one after a newer one,
+ * changes nothing (see OrderRecord.lastSequence). Events about orders we don't know are ignored.
  *
- * Subtle point: one incoming order can fill SEVERAL resting orders, and the MatchResult only describes
- * the incoming one. The resting (maker) orders learn about their fills only through the trades,
- * so we apply every trade to BOTH its buyer and its seller.
+ * A trade updates BOTH sides. That's how a resting (maker) order learns it was filled: the engine never sends
+ * a separate update for it, the trade carries each side's remaining quantity.
  */
 @Component
-public class OrderStatusUpdater implements EngineEventListener {
+public class OrderStatusUpdater {
 
     private final OrderStore store;
     private final Clock clock;
@@ -28,27 +27,16 @@ public class OrderStatusUpdater implements EngineEventListener {
         this.clock = clock;
     }
 
-    @Override
-    public void onMatchResult(MatchResult result) {
+    public void apply(EngineEvent event) {
         Instant now = clock.instant();
-        for (Trade t : result.trades()) {
-            store.update(t.buyOrderId(), o -> o.withFill(t.quantity(), now));
-            store.update(t.sellOrderId(), o -> o.withFill(t.quantity(), now));
-        }
-        OrderStatus incomingStatus = switch (result.outcome()) {
-            case FILLED -> OrderStatus.FILLED;
-            case RESTING -> result.filledQuantity() > 0 ? OrderStatus.PARTIALLY_FILLED : OrderStatus.OPEN;
-            case EXPIRED -> OrderStatus.EXPIRED;
-            case REJECTED -> OrderStatus.REJECTED;
-        };
-        store.update(result.orderId(), o -> o.withStatus(incomingStatus, result.rejectReason(), now));
-    }
-
-    @Override
-    public void onCancelResult(CancelResult result) {
-        // Not cancelled = it filled before the cancel reached the engine. Its trades already set the status.
-        if (result.cancelled()) {
-            store.update(result.orderId(), o -> o.withStatus(OrderStatus.CANCELLED, null, clock.instant()));
+        switch (event) {
+            case TradeExecuted t -> {
+                store.update(t.buyOrderId(), o -> o.applyTrade(t.buyRemaining(), t.sequence(), now));
+                store.update(t.sellOrderId(), o -> o.applyTrade(t.sellRemaining(), t.sequence(), now));
+            }
+            case OrderUpdated u -> store.update(u.orderId(), o -> o.applyUpdate(
+                    OrderStatus.valueOf(u.state().name()), u.remainingQuantity(), u.releasedQuantity(),
+                    u.reason(), u.sequence(), now));
         }
     }
 }

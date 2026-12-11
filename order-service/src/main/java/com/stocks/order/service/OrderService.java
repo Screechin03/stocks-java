@@ -1,12 +1,13 @@
 package com.stocks.order.service;
 
-import com.stocks.engine.Order;
-import com.stocks.engine.OrderType;
+import com.stocks.contracts.OrderCommand.CancelOrder;
+import com.stocks.contracts.OrderCommand.NewOrder;
+import com.stocks.contracts.OrderType;
 import com.stocks.order.config.ExchangeProperties;
 import com.stocks.order.domain.Money;
 import com.stocks.order.domain.OrderRecord;
-import com.stocks.order.matching.BookDepth;
-import com.stocks.order.matching.EngineGateway;
+import com.stocks.order.messaging.EngineGateway;
+import com.stocks.order.messaging.EngineGateway.EngineUnavailableException;
 import com.stocks.order.service.OrderExceptions.OrderNotCancellableException;
 import com.stocks.order.service.OrderExceptions.OrderNotFoundException;
 import com.stocks.order.service.OrderExceptions.OrderRejectedException;
@@ -16,11 +17,10 @@ import org.springframework.stereotype.Service;
 
 import java.time.Clock;
 import java.util.Locale;
-import java.util.concurrent.TimeUnit;
 
 /**
  * Business rules for orders. Knows nothing about HTTP (that's the controller) or about how the engine is
- * reached (that's EngineGateway). All five dependencies arrive through the constructor; this class never
+ * reached (that's EngineGateway). All dependencies arrive through the constructor; this class never
  * calls `new` on a collaborator, which is exactly what makes it easy to unit test with fakes.
  */
 @Service
@@ -53,10 +53,17 @@ public class OrderService {
         OrderRecord order = OrderRecord.newOrder(ids.next(), traderId, symbol, cmd.side(), cmd.type(),
                 pricePaise, cmd.quantity(), clock.instant());
 
-        // ORDER MATTERS: save first, then submit. If we submitted first, the engine thread could finish matching
-        // and try to update an order that isn't in the store yet, and the update would be silently lost.
+        // ORDER MATTERS: save first, then publish. Engine events for this order can arrive within milliseconds;
+        // if the order weren't stored yet, those updates would be silently dropped.
         store.save(order);
-        engine.submit(new Order(order.id(), symbol, cmd.side(), cmd.type(), pricePaise, cmd.quantity()));
+        try {
+            engine.submit(new NewOrder(order.id(), symbol, cmd.side(), cmd.type(), pricePaise, cmd.quantity()));
+        } catch (EngineUnavailableException e) {
+            // We stored the order but couldn't hand it to Kafka. This is the "dual write" problem: two systems
+            // (our store + Kafka) can't be updated atomically. Phase 4 solves it properly with the Outbox pattern.
+            store.update(order.id(), o -> o.rejectLocally("engine unavailable", clock.instant()));
+            throw e;
+        }
 
         log.info("accepted order {} {} {} {} x{} @{} for {}", order.id(), cmd.side(), cmd.type(), symbol,
                 cmd.quantity(), pricePaise, traderId);
@@ -75,12 +82,8 @@ public class OrderService {
         if (!order.isActive()) {
             throw new OrderNotCancellableException(orderId, order.status());
         }
-        engine.cancel(order.symbol(), orderId);
+        engine.cancel(new CancelOrder(orderId, order.symbol()));
         return order;
-    }
-
-    public BookDepth depth(String symbol, int levels) {
-        return engine.depth(requireKnownSymbol(symbol), levels).orTimeout(2, TimeUnit.SECONDS).join();
     }
 
     private String requireKnownSymbol(String raw) {

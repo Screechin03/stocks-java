@@ -5,6 +5,18 @@ spring:
   mvc:
     problemdetails:
       enabled: true   # framework errors (bad JSON, @Valid failures) use the same RFC 9457 format as ours
+  kafka:
+    bootstrap-servers: localhost:9092
+    producer:
+      acks: all                      # the broker confirms only after all in-sync replicas have the order
+      properties:
+        enable.idempotence: true     # retries can't create duplicates on the broker (default, stated for clarity)
+        max.block.ms: 5000           # Kafka down? fail in 5s instead of blocking the HTTP thread for 60s
+        request.timeout.ms: 3000
+        delivery.timeout.ms: 5000    # every send ends as success or failure within 5s
+    consumer:
+      auto-offset-reset: earliest
+      isolation-level: read_committed  # never see events from an engine transaction that was rolled back
 
 server:
   port: 8081

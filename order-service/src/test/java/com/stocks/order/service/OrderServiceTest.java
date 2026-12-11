@@ -1,13 +1,14 @@
 package com.stocks.order.service;
 
-import com.stocks.engine.Order;
-import com.stocks.engine.OrderType;
-import com.stocks.engine.Side;
+import com.stocks.contracts.OrderCommand.CancelOrder;
+import com.stocks.contracts.OrderCommand.NewOrder;
+import com.stocks.contracts.OrderType;
+import com.stocks.contracts.Side;
 import com.stocks.order.config.ExchangeProperties;
 import com.stocks.order.domain.OrderRecord;
 import com.stocks.order.domain.OrderStatus;
-import com.stocks.order.matching.BookDepth;
-import com.stocks.order.matching.EngineGateway;
+import com.stocks.order.messaging.EngineGateway;
+import com.stocks.order.messaging.EngineGateway.EngineUnavailableException;
 import com.stocks.order.service.OrderExceptions.OrderNotCancellableException;
 import com.stocks.order.service.OrderExceptions.OrderNotFoundException;
 import com.stocks.order.service.OrderExceptions.OrderRejectedException;
@@ -21,42 +22,41 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * A plain unit test: NO Spring context. We build OrderService by hand with `new`, passing fakes.
- * This is only possible because OrderService receives its dependencies through the constructor
- * instead of creating them itself. Runs in milliseconds.
+ * A plain unit test: NO Spring context, NO Kafka. We build OrderService by hand with `new`, passing fakes.
+ * Only possible because OrderService receives its dependencies through the constructor. Runs in milliseconds.
  */
 class OrderServiceTest {
 
-    /** A hand-written fake: records what it was asked to do instead of running an engine. */
+    /** A hand-written fake: records what it was asked to do instead of talking to Kafka. */
     static class RecordingGateway implements EngineGateway {
-        final List<Order> submitted = new ArrayList<>();
-        final List<Long> cancelled = new ArrayList<>();
+        final List<NewOrder> submitted = new ArrayList<>();
+        final List<CancelOrder> cancelled = new ArrayList<>();
         OrderStore storeToCheck;
         boolean orderWasStoredBeforeSubmit;
+        boolean kafkaDown;
+        long lastAttemptedId;
 
         @Override
-        public void submit(Order order) {
-            orderWasStoredBeforeSubmit = storeToCheck.findById(order.id()).isPresent();
-            submitted.add(order);
+        public void submit(NewOrder command) {
+            lastAttemptedId = command.orderId();
+            orderWasStoredBeforeSubmit = storeToCheck.findById(command.orderId()).isPresent();
+            if (kafkaDown) throw new EngineUnavailableException(new RuntimeException("broker unreachable"));
+            submitted.add(command);
         }
 
         @Override
-        public void cancel(String symbol, long orderId) {
-            cancelled.add(orderId);
-        }
-
-        @Override
-        public CompletableFuture<BookDepth> depth(String symbol, int levels) {
-            return CompletableFuture.completedFuture(new BookDepth(symbol, List.of(), List.of()));
+        public void cancel(CancelOrder command) {
+            if (kafkaDown) throw new EngineUnavailableException(new RuntimeException("broker unreachable"));
+            cancelled.add(command);
         }
     }
 
     private static final Instant NOW = Instant.parse("2026-12-10T09:15:00Z");
+    private static final Clock CLOCK = Clock.fixed(NOW, ZoneOffset.UTC);
 
     private InMemoryOrderStore store;
     private RecordingGateway gateway;
@@ -68,7 +68,7 @@ class OrderServiceTest {
         gateway = new RecordingGateway();
         gateway.storeToCheck = store;
         ExchangeProperties props = new ExchangeProperties(Set.of("RELIANCE", "TCS"), 5, 1_000);
-        service = new OrderService(props, store, gateway, new OrderIdGenerator(), Clock.fixed(NOW, ZoneOffset.UTC));
+        service = new OrderService(props, store, gateway, new OrderIdGenerator(CLOCK), CLOCK);
     }
 
     private static PlaceOrderCommand limit(String symbol, String price, long qty) {
@@ -76,22 +76,39 @@ class OrderServiceTest {
     }
 
     @Test
-    void validLimitOrderIsStoredAsPendingAndSentToEngineInPaise() {
+    void validLimitOrderIsStoredAsPendingAndPublishedInPaise() {
         OrderRecord o = service.place("alice", limit("reliance", "100.50", 10));
 
         assertEquals(OrderStatus.PENDING_NEW, o.status());
         assertEquals("RELIANCE", o.symbol(), "symbol is normalised to upper case");
         assertEquals(10_050, o.pricePaise());
         assertEquals(NOW, o.createdAt());
-        assertEquals(1, gateway.submitted.size());
-        assertEquals(10_050, gateway.submitted.getFirst().price());
+        assertEquals(new NewOrder(o.id(), "RELIANCE", Side.BUY, OrderType.LIMIT, 10_050, 10), gateway.submitted.getFirst());
     }
 
     @Test
-    void orderIsSavedBeforeItIsSubmitted() {
+    void orderIsSavedBeforeItIsPublished() {
         service.place("alice", limit("RELIANCE", "100", 1));
         assertTrue(gateway.orderWasStoredBeforeSubmit,
-                "if submit happened first, the engine's update could arrive before the order exists");
+                "if we published first, the engine's events could arrive before the order exists");
+    }
+
+    @Test
+    void idsKeepIncreasingAcrossRestarts() {
+        long beforeRestart = new OrderIdGenerator(CLOCK).next();
+        long afterRestart = new OrderIdGenerator(Clock.offset(CLOCK, java.time.Duration.ofSeconds(1))).next();
+        assertTrue(afterRestart > beforeRestart);
+    }
+
+    @Test
+    void kafkaDownMeansRejectedOrderAndAnError() {
+        gateway.kafkaDown = true;
+
+        assertThrows(EngineUnavailableException.class, () -> service.place("alice", limit("RELIANCE", "100", 1)));
+
+        OrderRecord stored = store.findById(gateway.lastAttemptedId).orElseThrow();
+        assertEquals(OrderStatus.REJECTED, stored.status(), "the client got a 503, so the order must not look live");
+        assertEquals("engine unavailable", stored.rejectReason());
     }
 
     @Test
@@ -120,13 +137,13 @@ class OrderServiceTest {
     }
 
     @Test
-    void cancelIsForwardedOnlyForActiveOrders() {
+    void cancelIsPublishedOnlyForActiveOrders() {
         long id = service.place("alice", limit("RELIANCE", "100", 1)).id();
 
         service.requestCancel("alice", id);
-        assertEquals(List.of(id), gateway.cancelled);
+        assertEquals(List.of(new CancelOrder(id, "RELIANCE")), gateway.cancelled);
 
-        store.update(id, o -> o.withStatus(OrderStatus.FILLED, null, NOW));
+        store.update(id, o -> o.applyTrade(0, 1, NOW)); // now FILLED
         assertThrows(OrderNotCancellableException.class, () -> service.requestCancel("alice", id));
     }
 }

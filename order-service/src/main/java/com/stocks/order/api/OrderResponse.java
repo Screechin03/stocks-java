@@ -1,7 +1,7 @@
 package com.stocks.order.api;
 
-import com.stocks.engine.OrderType;
-import com.stocks.engine.Side;
+import com.stocks.contracts.OrderType;
+import com.stocks.contracts.Side;
 import com.stocks.order.domain.Money;
 import com.stocks.order.domain.OrderRecord;
 import com.stocks.order.domain.OrderStatus;

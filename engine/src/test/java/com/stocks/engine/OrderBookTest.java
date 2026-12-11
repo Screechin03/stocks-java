@@ -100,6 +100,11 @@ class OrderBookTest {
             assertEquals(2, second.buyOrderId());  // then B, partially
             assertEquals(2, second.quantity());
             assertEquals(10_000, second.price());
+            // Remaining quantities after each trade: A done, seller has 2 left; then B has 1 left, seller done.
+            assertEquals(0, first.buyRemaining());
+            assertEquals(2, first.sellRemaining());
+            assertEquals(1, second.buyRemaining());
+            assertEquals(0, second.sellRemaining());
 
             // B keeps 1 share and still sits first in the ₹100 queue; C untouched.
             assertEquals(List.of(2L), book.orderIdsAt(Side.BUY, 10_000));

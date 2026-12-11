@@ -1,16 +1,17 @@
 package com.stocks.order.domain;
 
-import com.stocks.engine.OrderType;
-import com.stocks.engine.Side;
+import com.stocks.contracts.OrderType;
+import com.stocks.contracts.Side;
 
 import java.time.Instant;
 
 /**
  * The order service's view of an order: who owns it and what state it is in.
- * Immutable: every change produces a new record, so a reader on another thread can never see a half-updated order.
+ * Immutable: every change produces a new record, so a reader on another thread never sees a half-updated order.
  *
- * Note this is a DIFFERENT class from the engine's Order. The engine only needs what affects matching;
- * the service also tracks ownership, status and timestamps.
+ * {@code lastSequence} is the idempotency guard. Engine events for one symbol have strictly increasing sequence
+ * numbers; we remember the last one applied to this order and ignore anything not newer. Kafka is at-least-once,
+ * so duplicates WILL happen (consumer crash before committing its offset); this makes them harmless.
  */
 public record OrderRecord(
         long id,
@@ -23,31 +24,48 @@ public record OrderRecord(
         long filledQuantity,
         OrderStatus status,
         String rejectReason,
+        long lastSequence,
         Instant createdAt,
         Instant updatedAt) {
 
     public static OrderRecord newOrder(long id, String traderId, String symbol, Side side, OrderType type,
                                        long pricePaise, long quantity, Instant now) {
         return new OrderRecord(id, traderId, symbol, side, type, pricePaise, quantity, 0,
-                OrderStatus.PENDING_NEW, null, now, now);
+                OrderStatus.PENDING_NEW, null, 0, now, now);
     }
 
-    public OrderRecord withFill(long qty, Instant now) {
-        long filled = filledQuantity + qty;
-        if (filled > quantity) {
-            throw new IllegalStateException("order " + id + " overfilled: " + filled + " > " + quantity);
+    /** A trade involving this order; {@code remaining} is this order's unfilled quantity after the trade. */
+    public OrderRecord applyTrade(long remaining, long sequence, Instant now) {
+        if (sequence <= lastSequence) {
+            return this; // duplicate or stale: already applied
         }
-        OrderStatus next = filled == quantity ? OrderStatus.FILLED : OrderStatus.PARTIALLY_FILLED;
-        return new OrderRecord(id, traderId, symbol, side, type, pricePaise, quantity, filled,
-                next, rejectReason, createdAt, now);
+        OrderStatus next = remaining == 0 ? OrderStatus.FILLED : OrderStatus.PARTIALLY_FILLED;
+        return with(quantity - remaining, next, rejectReason, sequence, now);
     }
 
-    public OrderRecord withStatus(OrderStatus next, String reason, Instant now) {
-        return new OrderRecord(id, traderId, symbol, side, type, pricePaise, quantity, filledQuantity,
-                next, reason, createdAt, now);
+    /** The engine's verdict on this order. Filled = everything that is neither still resting nor released. */
+    public OrderRecord applyUpdate(OrderStatus next, long remaining, long released, String reason,
+                                   long sequence, Instant now) {
+        if (sequence <= lastSequence) {
+            return this;
+        }
+        return with(quantity - remaining - released, next, reason, sequence, now);
+    }
+
+    /** Rejected locally, before the engine ever saw it (e.g. Kafka unreachable). */
+    public OrderRecord rejectLocally(String reason, Instant now) {
+        if (lastSequence > 0) {
+            return this; // the engine already has it: the engine's state wins
+        }
+        return with(0, OrderStatus.REJECTED, reason, lastSequence, now);
     }
 
     public boolean isActive() {
         return status.isActive();
+    }
+
+    private OrderRecord with(long filled, OrderStatus next, String reason, long sequence, Instant now) {
+        return new OrderRecord(id, traderId, symbol, side, type, pricePaise, quantity, filled,
+                next, reason, sequence, createdAt, now);
     }
 }

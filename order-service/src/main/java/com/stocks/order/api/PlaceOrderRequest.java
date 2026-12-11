@@ -1,7 +1,7 @@
 package com.stocks.order.api;
 
-import com.stocks.engine.OrderType;
-import com.stocks.engine.Side;
+import com.stocks.contracts.OrderType;
+import com.stocks.contracts.Side;
 import com.stocks.order.service.PlaceOrderCommand;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;

@@ -1,5 +1,6 @@
 package com.stocks.order.api;
 
+import com.stocks.order.messaging.EngineGateway.EngineUnavailableException;
 import com.stocks.order.service.OrderExceptions.OrderNotCancellableException;
 import com.stocks.order.service.OrderExceptions.OrderNotFoundException;
 import com.stocks.order.service.OrderExceptions.OrderRejectedException;
@@ -7,8 +8,6 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
-
-import java.util.concurrent.CompletionException;
 
 /**
  * One place that maps exceptions to HTTP responses, so controllers and services never build error responses.
@@ -35,9 +34,10 @@ public class ApiExceptionHandler {
         return problem(HttpStatus.CONFLICT, "Order not cancellable", e.getMessage());
     }
 
-    @ExceptionHandler(CompletionException.class)
-    ProblemDetail engineUnavailable(CompletionException e) {
-        return problem(HttpStatus.SERVICE_UNAVAILABLE, "Engine unavailable", "the matching engine did not respond in time");
+    /** Kafka unreachable: we could not hand the order to the engine. 503 tells the client "retry later". */
+    @ExceptionHandler(EngineUnavailableException.class)
+    ProblemDetail engineUnavailable(EngineUnavailableException e) {
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, "Engine unavailable", "order could not be submitted, please retry");
     }
 
     private static ProblemDetail problem(HttpStatus status, String title, String detail) {

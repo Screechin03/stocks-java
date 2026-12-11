@@ -1,0 +1,117 @@
+package com.stocks.engineservice;
+
+import com.stocks.contracts.EngineEvent;
+import com.stocks.contracts.EngineEvent.OrderState;
+import com.stocks.contracts.EngineEvent.OrderUpdated;
+import com.stocks.contracts.EngineEvent.TradeExecuted;
+import com.stocks.contracts.OrderCommand;
+import com.stocks.contracts.OrderCommand.CancelOrder;
+import com.stocks.contracts.OrderCommand.NewOrder;
+import com.stocks.engine.CancelResult;
+import com.stocks.engine.MatchResult;
+import com.stocks.engine.MatchingEngine;
+import com.stocks.engine.Order;
+import com.stocks.engine.OrderType;
+import com.stocks.engine.Side;
+import com.stocks.engine.Trade;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * All the engine state for ONE Kafka partition, plus the translation between wire messages and the engine.
+ *
+ * Plain Java, no Spring, no Kafka: give it commands, get events back. That keeps the logic unit-testable and
+ * deterministic. The same commands in the same order always produce the same events with the same sequence
+ * numbers, which is what makes rebuilding by replay correct.
+ *
+ * Not thread-safe: exactly one Kafka consumer thread owns a partition, so exactly one thread uses this object.
+ */
+public final class PartitionEngine {
+
+    private final MatchingEngine engine = new MatchingEngine();
+    private final Map<String, Long> lastSequence = new HashMap<>();
+
+    public List<EngineEvent> handle(OrderCommand command) {
+        return switch (command) {
+            case NewOrder n -> onNewOrder(n);
+            case CancelOrder c -> onCancel(c);
+        };
+    }
+
+    private List<EngineEvent> onNewOrder(NewOrder n) {
+        Order order;
+        try {
+            order = new Order(n.orderId(), n.symbol(), toEngine(n.side()), toEngine(n.type()), n.pricePaise(), n.quantity());
+        } catch (IllegalArgumentException | NullPointerException invalid) {
+            // A bad command must become a REJECTED fact, never an exception: an exception here would stop the
+            // whole partition, and every later order for these symbols would be stuck behind it.
+            return List.of(updated(n.symbol(), n.orderId(), OrderState.REJECTED, 0, n.quantity(), invalid.getMessage()));
+        }
+
+        MatchResult result = engine.submit(order);
+
+        List<EngineEvent> events = new ArrayList<>(result.trades().size() + 1);
+        for (Trade t : result.trades()) {
+            events.add(new TradeExecuted(nextId(t.symbol()), t.symbol(), lastSequence.get(t.symbol()), t.tradeId(),
+                    t.price(), t.quantity(), t.buyOrderId(), t.sellOrderId(), fromEngine(t.aggressorSide()),
+                    t.buyRemaining(), t.sellRemaining()));
+        }
+        events.add(switch (result.outcome()) {
+            case FILLED -> updated(n.symbol(), n.orderId(), OrderState.FILLED, 0, 0, null);
+            case RESTING -> updated(n.symbol(), n.orderId(),
+                    result.filledQuantity() > 0 ? OrderState.PARTIALLY_FILLED : OrderState.OPEN,
+                    result.restingQuantity(), 0, null);
+            case EXPIRED -> updated(n.symbol(), n.orderId(), OrderState.EXPIRED, 0, result.expiredQuantity(),
+                    "not enough liquidity for the remaining quantity");
+            case REJECTED -> updated(n.symbol(), n.orderId(), OrderState.REJECTED, 0, n.quantity(), result.rejectReason());
+        });
+        return events;
+    }
+
+    private List<EngineEvent> onCancel(CancelOrder c) {
+        CancelResult result = engine.cancel(c.symbol(), c.orderId());
+        if (!result.cancelled()) {
+            return List.of(); // already filled or unknown: nothing changed, so there is no fact to publish
+        }
+        return List.of(updated(c.symbol(), c.orderId(), OrderState.CANCELLED, 0, result.cancelledQuantity(), null));
+    }
+
+    /** Top of the book for one symbol, as of the last event. */
+    public BookSnapshot snapshot(String symbol, int levels) {
+        long seq = lastSequence.getOrDefault(symbol, 0L);
+        return engine.book(symbol)
+                .map(b -> new BookSnapshot(symbol, seq, b.bidLevels(levels), b.askLevels(levels)))
+                .orElse(new BookSnapshot(symbol, seq, List.of(), List.of()));
+    }
+
+    public Set<String> symbols() {
+        return lastSequence.keySet();
+    }
+
+    private OrderUpdated updated(String symbol, long orderId, OrderState state, long remaining, long released, String reason) {
+        String id = nextId(symbol);
+        return new OrderUpdated(id, symbol, lastSequence.get(symbol), orderId, state, remaining, released, reason);
+    }
+
+    /** Advances the per-symbol sequence and returns the event ID "SYMBOL-seq". */
+    private String nextId(String symbol) {
+        long seq = lastSequence.merge(symbol, 1L, Long::sum);
+        return symbol + "-" + seq;
+    }
+
+    private static Side toEngine(com.stocks.contracts.Side side) {
+        return side == null ? null : Side.valueOf(side.name());
+    }
+
+    private static OrderType toEngine(com.stocks.contracts.OrderType type) {
+        return type == null ? null : OrderType.valueOf(type.name());
+    }
+
+    private static com.stocks.contracts.Side fromEngine(Side side) {
+        return com.stocks.contracts.Side.valueOf(side.name());
+    }
+}

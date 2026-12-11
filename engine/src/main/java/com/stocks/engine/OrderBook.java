@@ -119,9 +119,10 @@ public final class OrderBook {
 
     private Trade newTrade(Order incoming, Order resting, long price, long qty) {
         long seq = ++tradeSequence;
-        long buyId = incoming.side() == Side.BUY ? incoming.id() : resting.id();
-        long sellId = incoming.side() == Side.SELL ? incoming.id() : resting.id();
-        return new Trade(symbol + "-" + seq, symbol, seq, price, qty, buyId, sellId, incoming.side());
+        Order buy = incoming.side() == Side.BUY ? incoming : resting;
+        Order sell = incoming.side() == Side.SELL ? incoming : resting;
+        return new Trade(symbol + "-" + seq, symbol, seq, price, qty, buy.id(), sell.id(), incoming.side(),
+                buy.remaining(), sell.remaining());
     }
 
     // ---- read-only views ----

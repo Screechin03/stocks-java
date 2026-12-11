@@ -8,6 +8,8 @@ package com.stocks.engine;
  * @param sequence      per-symbol trade counter starting at 1
  * @param price         in paise; always the maker's resting price
  * @param aggressorSide side of the incoming order that caused the trade
+ * @param buyRemaining  buyer's unfilled quantity AFTER this trade (0 = buyer fully filled)
+ * @param sellRemaining seller's unfilled quantity AFTER this trade
  */
 public record Trade(
         String tradeId,
@@ -17,5 +19,7 @@ public record Trade(
         long quantity,
         long buyOrderId,
         long sellOrderId,
-        Side aggressorSide) {
+        Side aggressorSide,
+        long buyRemaining,
+        long sellRemaining) {
 }

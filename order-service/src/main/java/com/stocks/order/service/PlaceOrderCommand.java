@@ -1,7 +1,7 @@
 package com.stocks.order.service;
 
-import com.stocks.engine.OrderType;
-import com.stocks.engine.Side;
+import com.stocks.contracts.OrderType;
+import com.stocks.contracts.Side;
 
 import java.math.BigDecimal;
 

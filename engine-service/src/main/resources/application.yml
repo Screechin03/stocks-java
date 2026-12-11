@@ -1,0 +1,31 @@
+spring:
+  application:
+    name: engine-service
+  kafka:
+    bootstrap-servers: localhost:9092
+    consumer:
+      # No committed offset yet (very first start)? Begin at the oldest message, never skip orders.
+      auto-offset-reset: earliest
+      # Only see messages from COMMITTED transactions. Harmless here, essential for anyone reading our output.
+      isolation-level: read_committed
+    producer:
+      # Turns on Kafka transactions: events published + input offset committed atomically (exactly-once Kafka→Kafka).
+      # Must be unique per running instance if you run several engine-service instances.
+      transaction-id-prefix: engine-tx-
+      acks: all
+
+server:
+  port: 8082
+
+engine:
+  # Consumer threads in this instance. More than the partition count (3) is pointless: extra threads sit idle.
+  consumer-threads: 3
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: always

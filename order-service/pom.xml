@@ -13,10 +13,10 @@
   <artifactId>order-service</artifactId>
 
   <dependencies>
-    <!-- Phase 2 only: the engine runs in-process. Phase 3 removes this and talks to the engine over Kafka. -->
+    <!-- Phase 3: no more engine dependency. We only share the MESSAGE FORMATS with the engine service. -->
     <dependency>
       <groupId>com.stocks</groupId>
-      <artifactId>engine</artifactId>
+      <artifactId>contracts</artifactId>
     </dependency>
 
     <!-- Starters: one dependency pulls in a curated set of jars + triggers auto-configuration -->
@@ -29,6 +29,11 @@
       <!-- Jakarta Bean Validation (@NotBlank, @Positive...) via Hibernate Validator -->
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-validation</artifactId>
+    </dependency>
+    <dependency>
+      <!-- Spring for Apache Kafka: KafkaTemplate (send) and @KafkaListener (receive) -->
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-kafka</artifactId>
     </dependency>
     <dependency>
       <!-- /actuator/health, /actuator/beans, /actuator/conditions ... -->
@@ -45,6 +50,11 @@
       <!-- MockMvc support for testing controllers -->
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-webmvc-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-kafka-test</artifactId>
       <scope>test</scope>
     </dependency>
     <dependency>
