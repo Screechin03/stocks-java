@@ -5,13 +5,14 @@ import com.stocks.contracts.OrderCommand.NewOrder;
 import com.stocks.contracts.OrderType;
 import com.stocks.contracts.Side;
 import com.stocks.order.config.ExchangeProperties;
+import com.stocks.order.config.ExchangeProperties.PriceBand;
 import com.stocks.order.domain.OrderRecord;
 import com.stocks.order.domain.OrderStatus;
-import com.stocks.order.messaging.EngineGateway;
-import com.stocks.order.messaging.EngineGateway.EngineUnavailableException;
+import com.stocks.order.ledger.LedgerClient;
 import com.stocks.order.service.OrderExceptions.OrderNotCancellableException;
 import com.stocks.order.service.OrderExceptions.OrderNotFoundException;
 import com.stocks.order.service.OrderExceptions.OrderRejectedException;
+import com.stocks.order.support.InMemoryOrderStore;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -21,76 +22,144 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * A plain unit test: NO Spring context, NO Kafka. We build OrderService by hand with `new`, passing fakes.
- * Only possible because OrderService receives its dependencies through the constructor. Runs in milliseconds.
+ * A plain unit test: NO Spring, NO MySQL, NO Kafka, NO ledger. Hand-written fakes for each dependency.
+ * Only possible because OrderService receives everything through its constructor.
  */
 class OrderServiceTest {
 
-    /** A hand-written fake: records what it was asked to do instead of talking to Kafka. */
-    static class RecordingGateway implements EngineGateway {
-        final List<NewOrder> submitted = new ArrayList<>();
-        final List<CancelOrder> cancelled = new ArrayList<>();
-        OrderStore storeToCheck;
-        boolean orderWasStoredBeforeSubmit;
-        boolean kafkaDown;
-        long lastAttemptedId;
+    /** Fake ledger: records holds and releases; can be told to say "insufficient funds". */
+    static class FakeLedger implements LedgerClient {
+        final List<HoldRequest> holds = new ArrayList<>();
+        final List<Long> released = new ArrayList<>();
+        boolean broke;
+        boolean timesOut;
 
         @Override
-        public void submit(NewOrder command) {
-            lastAttemptedId = command.orderId();
-            orderWasStoredBeforeSubmit = storeToCheck.findById(command.orderId()).isPresent();
-            if (kafkaDown) throw new EngineUnavailableException(new RuntimeException("broker unreachable"));
-            submitted.add(command);
+        public HoldOutcome placeHold(HoldRequest request) {
+            if (broke) return HoldOutcome.INSUFFICIENT_FUNDS;
+            holds.add(request);
+            if (timesOut) throw new LedgerUnavailableException("read timed out", null);
+            return HoldOutcome.HELD;
         }
 
         @Override
-        public void cancel(CancelOrder command) {
-            if (kafkaDown) throw new EngineUnavailableException(new RuntimeException("broker unreachable"));
-            cancelled.add(command);
+        public void releaseHold(long orderId) {
+            released.add(orderId);
         }
     }
 
-    private static final Instant NOW = Instant.parse("2026-12-10T09:15:00Z");
+    private static final Instant NOW = Instant.parse("2026-12-11T09:15:00Z");
     private static final Clock CLOCK = Clock.fixed(NOW, ZoneOffset.UTC);
 
     private InMemoryOrderStore store;
-    private RecordingGateway gateway;
+    private FakeLedger ledger;
     private OrderService service;
 
     @BeforeEach
     void setUp() {
         store = new InMemoryOrderStore();
-        gateway = new RecordingGateway();
-        gateway.storeToCheck = store;
-        ExchangeProperties props = new ExchangeProperties(Set.of("RELIANCE", "TCS"), 5, 1_000);
-        service = new OrderService(props, store, gateway, new OrderIdGenerator(CLOCK), CLOCK);
+        ledger = new FakeLedger();
+        ExchangeProperties props = new ExchangeProperties(Map.of(
+                "RELIANCE", new PriceBand(new BigDecimal("2000.00"), new BigDecimal("3000.00")),
+                "TCS", new PriceBand(new BigDecimal("3000.00"), new BigDecimal("4000.00"))), 5, 1_000);
+        service = new OrderService(props, store, ledger, new OrderIdGenerator(CLOCK), CLOCK);
     }
 
-    private static PlaceOrderCommand limit(String symbol, String price, long qty) {
-        return new PlaceOrderCommand(symbol, Side.BUY, OrderType.LIMIT, new BigDecimal(price), qty);
+    private static PlaceOrderCommand limit(Side side, String symbol, String price, long qty) {
+        return new PlaceOrderCommand(symbol, side, OrderType.LIMIT, new BigDecimal(price), qty);
     }
 
     @Test
-    void validLimitOrderIsStoredAsPendingAndPublishedInPaise() {
-        OrderRecord o = service.place("alice", limit("reliance", "100.50", 10));
+    void validOrderReservesFundsThenSavesOrderAndCommandTogether() {
+        OrderRecord o = service.place("alice", limit(Side.BUY, "reliance", "2500.50", 10));
 
         assertEquals(OrderStatus.PENDING_NEW, o.status());
         assertEquals("RELIANCE", o.symbol(), "symbol is normalised to upper case");
-        assertEquals(10_050, o.pricePaise());
-        assertEquals(NOW, o.createdAt());
-        assertEquals(new NewOrder(o.id(), "RELIANCE", Side.BUY, OrderType.LIMIT, 10_050, 10), gateway.submitted.getFirst());
+        assertEquals(new LedgerClient.HoldRequest(o.id(), "alice", "RELIANCE", Side.BUY, 10, 250_050), ledger.holds.getFirst(),
+                "a limit buy reserves quantity × limit price");
+        assertEquals(List.of(new NewOrder(o.id(), "RELIANCE", Side.BUY, OrderType.LIMIT, 250_050, 10)), store.outbox);
     }
 
     @Test
-    void orderIsSavedBeforeItIsPublished() {
-        service.place("alice", limit("RELIANCE", "100", 1));
-        assertTrue(gateway.orderWasStoredBeforeSubmit,
-                "if we published first, the engine's events could arrive before the order exists");
+    void marketBuyReservesAtTheUpperPriceBand() {
+        service.place("alice", new PlaceOrderCommand("RELIANCE", Side.BUY, OrderType.MARKET, null, 3));
+
+        assertEquals(300_000, ledger.holds.getFirst().holdPricePaise(),
+                "₹3000 upper band: the most a market buy could ever pay per share");
+    }
+
+    @Test
+    void sellReservesSharesNotCash() {
+        service.place("alice", limit(Side.SELL, "TCS", "3500", 7));
+
+        assertEquals(Side.SELL, ledger.holds.getFirst().side());
+        assertEquals(0, ledger.holds.getFirst().holdPricePaise());
+    }
+
+    @Test
+    void insufficientFundsRejectsAndNothingIsSaved() {
+        ledger.broke = true;
+
+        OrderRejectedException e = assertThrows(OrderRejectedException.class,
+                () -> service.place("alice", limit(Side.BUY, "RELIANCE", "2500", 1)));
+
+        assertEquals("insufficient funds", e.getMessage());
+        assertTrue(store.outbox.isEmpty(), "the engine must never see an unfunded order");
+        assertTrue(store.intents.isEmpty(), "nothing was held, so there is nothing to clean up");
+    }
+
+    /** The ledger DID hold the money; only its reply got lost. */
+    @Test
+    void ifTheLedgerTimesOutTheHoldIsReleasedLater() {
+        ledger.timesOut = true;
+
+        assertThrows(LedgerClient.LedgerUnavailableException.class,
+                () -> service.place("alice", limit(Side.BUY, "RELIANCE", "2500", 1)));
+        assertTrue(store.outbox.isEmpty());
+
+        sweeper().sweep();
+        assertEquals(List.of(ledger.holds.getFirst().orderId()), ledger.released);
+        assertTrue(store.intents.isEmpty());
+    }
+
+    private HoldSweeper sweeper() {
+        return new HoldSweeper(store, ledger, CLOCK, java.time.Duration.ofSeconds(10));
+    }
+
+    @Test
+    void ifSavingFailsAfterTheHoldTheHoldIsReleased() {
+        store.failWrites = true;
+
+        assertThrows(IllegalStateException.class, () -> service.place("alice", limit(Side.BUY, "RELIANCE", "2500", 1)));
+
+        assertEquals(1, ledger.holds.size());
+        sweeper().sweep();
+        assertEquals(List.of(ledger.holds.getFirst().orderId()), ledger.released,
+                "compensation: money reserved for an order that doesn't exist must be given back");
+    }
+
+    @Test
+    void businessRulesRejectBadOrdersBeforeTouchingTheLedger() {
+        assertThrows(OrderRejectedException.class, () -> service.place("a", limit(Side.BUY, "NOPE", "2500", 1)));
+        assertThrows(OrderRejectedException.class, () -> service.place("a", limit(Side.BUY, "RELIANCE", "2500.03", 1)),
+                "not a multiple of the ₹0.05 tick");
+        assertThrows(OrderRejectedException.class, () -> service.place("a", limit(Side.BUY, "RELIANCE", "2500.001", 1)));
+        assertThrows(OrderRejectedException.class, () -> service.place("a", limit(Side.BUY, "RELIANCE", "1999.95", 1)),
+                "below the lower band");
+        assertThrows(OrderRejectedException.class, () -> service.place("a", limit(Side.BUY, "RELIANCE", "3000.05", 1)),
+                "above the upper band");
+        assertThrows(OrderRejectedException.class, () -> service.place("a", limit(Side.BUY, "RELIANCE", "2500", 1_001)));
+        assertThrows(OrderRejectedException.class, () -> service.place("a",
+                new PlaceOrderCommand("RELIANCE", Side.BUY, OrderType.LIMIT, null, 1)));
+        assertThrows(OrderRejectedException.class, () -> service.place("a",
+                new PlaceOrderCommand("RELIANCE", Side.BUY, OrderType.MARKET, new BigDecimal("2500"), 1)));
+
+        assertTrue(ledger.holds.isEmpty(), "invalid orders must not reserve anything");
     }
 
     @Test
@@ -101,47 +170,19 @@ class OrderServiceTest {
     }
 
     @Test
-    void kafkaDownMeansRejectedOrderAndAnError() {
-        gateway.kafkaDown = true;
-
-        assertThrows(EngineUnavailableException.class, () -> service.place("alice", limit("RELIANCE", "100", 1)));
-
-        OrderRecord stored = store.findById(gateway.lastAttemptedId).orElseThrow();
-        assertEquals(OrderStatus.REJECTED, stored.status(), "the client got a 503, so the order must not look live");
-        assertEquals("engine unavailable", stored.rejectReason());
-    }
-
-    @Test
-    void businessRulesRejectBadOrders() {
-        assertThrows(OrderRejectedException.class, () -> service.place("alice", limit("NOPE", "100", 1)));
-        assertThrows(OrderRejectedException.class, () -> service.place("alice", limit("RELIANCE", "100.03", 1)),
-                "₹100.03 is not a multiple of the ₹0.05 tick");
-        assertThrows(OrderRejectedException.class, () -> service.place("alice", limit("RELIANCE", "100.001", 1)));
-        assertThrows(OrderRejectedException.class, () -> service.place("alice", limit("RELIANCE", "0", 1)));
-        assertThrows(OrderRejectedException.class, () -> service.place("alice", limit("RELIANCE", "100", 1_001)));
-        assertThrows(OrderRejectedException.class, () -> service.place("alice",
-                new PlaceOrderCommand("RELIANCE", Side.BUY, OrderType.LIMIT, null, 1)));
-        assertThrows(OrderRejectedException.class, () -> service.place("alice",
-                new PlaceOrderCommand("RELIANCE", Side.BUY, OrderType.MARKET, new BigDecimal("100"), 1)));
-
-        assertTrue(gateway.submitted.isEmpty(), "rejected orders must never reach the engine");
-    }
-
-    @Test
     void tradersCannotSeeOrCancelEachOthersOrders() {
-        long id = service.place("alice", limit("RELIANCE", "100", 1)).id();
+        long id = service.place("alice", limit(Side.BUY, "RELIANCE", "2500", 1)).id();
 
         assertThrows(OrderNotFoundException.class, () -> service.get("bob", id));
         assertThrows(OrderNotFoundException.class, () -> service.requestCancel("bob", id));
-        assertTrue(gateway.cancelled.isEmpty());
     }
 
     @Test
-    void cancelIsPublishedOnlyForActiveOrders() {
-        long id = service.place("alice", limit("RELIANCE", "100", 1)).id();
+    void cancelIsQueuedOnlyForActiveOrders() {
+        long id = service.place("alice", limit(Side.BUY, "RELIANCE", "2500", 1)).id();
 
         service.requestCancel("alice", id);
-        assertEquals(List.of(new CancelOrder(id, "RELIANCE")), gateway.cancelled);
+        assertEquals(new CancelOrder(id, "RELIANCE"), store.outbox.getLast());
 
         store.update(id, o -> o.applyTrade(0, 1, NOW)); // now FILLED
         assertThrows(OrderNotCancellableException.class, () -> service.requestCancel("alice", id));

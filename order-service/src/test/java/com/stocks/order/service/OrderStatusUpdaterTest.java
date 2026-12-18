@@ -7,6 +7,7 @@ import com.stocks.contracts.OrderType;
 import com.stocks.contracts.Side;
 import com.stocks.order.domain.OrderRecord;
 import com.stocks.order.domain.OrderStatus;
+import com.stocks.order.support.InMemoryOrderStore;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -84,14 +85,6 @@ class OrderStatusUpdaterTest {
 
         assertEquals(OrderStatus.CANCELLED, order(1).status());
         assertEquals(4, order(1).filledQuantity(), "10 - 0 resting - 6 released = 4 filled");
-    }
-
-    @Test
-    void engineStateWinsOverALocalRejection() {
-        store.update(2, o -> o.rejectLocally("engine unavailable", clock.instant()));
-        updater.apply(update(1, 2, OrderState.OPEN, 4, 0)); // Kafka had actually stored it after all
-
-        assertEquals(OrderStatus.OPEN, order(2).status());
     }
 
     @Test

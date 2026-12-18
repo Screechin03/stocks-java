@@ -1,0 +1,23 @@
+spring:
+  application:
+    name: market-data
+  kafka:
+    bootstrap-servers: localhost:9092
+    consumer:
+      isolation-level: read_committed
+
+server:
+  port: 8085
+  address: 127.0.0.1
+
+market:
+  symbols: RELIANCE,TCS,INFY,HDFCBANK
+  engine-url: http://localhost:8082
+  history: 6h                  # how far back to replay trades on startup
+  frame-interval-ms: 200       # 5 updates per second, however fast the engine trades (conflation)
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info

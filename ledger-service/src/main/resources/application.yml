@@ -1,0 +1,37 @@
+spring:
+  application:
+    name: ledger-service
+  datasource:
+    url: jdbc:mysql://localhost:3306/ledger
+    username: ledger
+    password: ledger
+    hikari:
+      maximum-pool-size: 10   # max concurrent DB connections; each running transaction holds one
+  kafka:
+    bootstrap-servers: localhost:9092
+    consumer:
+      auto-offset-reset: earliest       # first start: settle everything since the beginning of the log
+      isolation-level: read_committed   # never settle a trade from an engine transaction that was rolled back
+  mvc:
+    problemdetails:
+      enabled: true
+
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          jwk-set-uri: http://localhost:8084/.well-known/jwks.json   # auth-service's PUBLIC keys
+          issuer-uri: stocks-auth
+
+server:
+  port: 8083
+  address: 127.0.0.1   # internal service: only reachable from this machine. The gateway is the public door.
+
+ledger:
+  welcome-cash-paise: 100000000   # 10,00,000 rupees of practice money per new trader
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info

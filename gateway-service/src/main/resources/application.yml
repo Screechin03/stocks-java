@@ -1,0 +1,42 @@
+spring:
+  application:
+    name: gateway-service
+  threads:
+    virtual:
+      enabled: true    # a proxy mostly WAITS for other services; virtual threads make waiting almost free
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          jwk-set-uri: ${routes.auth}/.well-known/jwks.json
+          issuer-uri: stocks-auth
+  cloud:
+    gateway:
+      server:
+        webmvc:
+          websocket:
+            allowed-origins: http://localhost:5173    # browsers don't apply CORS to WebSockets: check Origin here
+
+server:
+  port: 8080
+  address: 127.0.0.1
+
+routes:
+  auth: http://localhost:8084
+  orders: http://localhost:8081
+  ledger: http://localhost:8083
+  market: http://localhost:8085
+  simulator: http://localhost:8086
+
+# Token buckets: `burst` requests at once, refilled at `per-second`. First matching rule wins.
+rate-limits:
+  - { path: /auth/, burst: 10, per-second: 0.2 }        # per IP: makes password guessing hopeless
+  - { path: /api/orders, burst: 40, per-second: 20 }    # per trader
+  - { path: /api/sandbox, burst: 10, per-second: 4 }
+  - { path: /, burst: 100, per-second: 50 }
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info

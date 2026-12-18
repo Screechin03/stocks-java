@@ -2,9 +2,23 @@
 spring:
   application:
     name: order-service
+  task:
+    scheduling:
+      pool:
+        size: 2     # default is ONE thread for all @Scheduled methods: a slow sweep would stall the outbox relay
   mvc:
     problemdetails:
       enabled: true   # framework errors (bad JSON, @Valid failures) use the same RFC 9457 format as ours
+  datasource:
+    url: jdbc:mysql://localhost:3306/orders
+    username: orders
+    password: orders
+  jpa:
+    open-in-view: false        # don't keep a DB session open for the whole HTTP request (Boot's default is true!)
+    hibernate:
+      ddl-auto: validate       # Flyway OWNS the schema; Hibernate only checks that entities match it
+    properties:
+      hibernate.jdbc.time_zone: UTC
   kafka:
     bootstrap-servers: localhost:9092
     producer:
@@ -13,20 +27,36 @@ spring:
         enable.idempotence: true     # retries can't create duplicates on the broker (default, stated for clarity)
         max.block.ms: 5000           # Kafka down? fail in 5s instead of blocking the HTTP thread for 60s
         request.timeout.ms: 3000
-        delivery.timeout.ms: 5000    # every send ends as success or failure within 5s
+        delivery.timeout.ms: 5000    # every send ends as success or failure within 5s (the outbox relay retries)
     consumer:
       auto-offset-reset: earliest
       isolation-level: read_committed  # never see events from an engine transaction that was rolled back
 
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          jwk-set-uri: http://localhost:8084/.well-known/jwks.json   # auth-service's PUBLIC keys
+          issuer-uri: stocks-auth
+
 server:
   port: 8081
+  address: 127.0.0.1  # the gateway is the public door
   shutdown: graceful  # on SIGTERM: stop taking requests, finish in-flight ones, then run @PreDestroy
 
 # Bound to ExchangeProperties (relaxed binding: tick-size-paise -> tickSizePaise)
 exchange:
-  symbols: [RELIANCE, TCS, INFY, HDFCBANK]
   tick-size-paise: 5        # ₹0.05
   max-quantity: 100000
+  instruments:              # daily price bands (circuit limits), in rupees
+    RELIANCE: { lower: 2000.00, upper: 3000.00 }
+    TCS:      { lower: 3000.00, upper: 4000.00 }
+    INFY:     { lower: 1200.00, upper: 1800.00 }
+    HDFCBANK: { lower: 1400.00, upper: 2000.00 }
+
+ledger:
+  base-url: http://localhost:8083
+  abandoned-after: 10s      # a hold with no order after this long gets released (must exceed the slowest request)
 
 management:
   endpoints:

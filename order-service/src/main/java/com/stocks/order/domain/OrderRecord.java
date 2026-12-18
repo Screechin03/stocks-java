@@ -52,14 +52,6 @@ public record OrderRecord(
         return with(quantity - remaining - released, next, reason, sequence, now);
     }
 
-    /** Rejected locally, before the engine ever saw it (e.g. Kafka unreachable). */
-    public OrderRecord rejectLocally(String reason, Instant now) {
-        if (lastSequence > 0) {
-            return this; // the engine already has it: the engine's state wins
-        }
-        return with(0, OrderStatus.REJECTED, reason, lastSequence, now);
-    }
-
     public boolean isActive() {
         return status.isActive();
     }

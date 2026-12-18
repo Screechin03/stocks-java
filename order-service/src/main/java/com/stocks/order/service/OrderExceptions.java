@@ -20,6 +20,13 @@ public final class OrderExceptions {
         }
     }
 
+    /** Placing the order took so long that the sweeper already gave its funds back. Nothing was placed. → 503 */
+    public static class HoldExpiredException extends RuntimeException {
+        public HoldExpiredException(long id) {
+            super("order " + id + " took too long; its hold was released");
+        }
+    }
+
     /** The order is already filled, cancelled or expired. → 409 */
     public static class OrderNotCancellableException extends RuntimeException {
         public OrderNotCancellableException(long id, Object status) {

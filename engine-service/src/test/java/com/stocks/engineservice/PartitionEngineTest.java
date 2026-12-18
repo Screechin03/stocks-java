@@ -92,6 +92,17 @@ class PartitionEngineTest {
     }
 
     @Test
+    void duplicateNewOrderIsIgnoredEvenAfterItFilled() {
+        engine.handle(limit(1, Side.SELL, 10_000, 5));
+        NewOrder buy = limit(2, Side.BUY, 10_000, 5);
+        assertEquals(2, engine.handle(buy).size(), "trade + FILLED");
+        engine.handle(limit(3, Side.SELL, 10_000, 5));       // fresh liquidity a duplicate could wrongly hit
+
+        assertTrue(engine.handle(buy).isEmpty(), "the outbox re-sent it: must not trade twice");
+        assertEquals(5, engine.snapshot("TCS", 10).asks().getFirst().quantity());
+    }
+
+    @Test
     void replayingTheSameCommandsProducesIdenticalEvents() {
         List<OrderCommand> commands = List.of(
                 limit(1, Side.BUY, 10_000, 5), limit(2, Side.SELL, 10_100, 5),

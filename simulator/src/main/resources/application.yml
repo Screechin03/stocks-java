@@ -1,0 +1,21 @@
+spring:
+  application:
+    name: simulator
+
+server:
+  port: 8086
+  address: 127.0.0.1
+
+simulator:
+  auth-url: http://localhost:8084
+  orders-url: http://localhost:8081
+  ledger-url: http://localhost:8083
+  bot-password: ${BOT_PASSWORD:local-bots-only}
+  tick-ms: 500
+  start-prices: { RELIANCE: 250000, TCS: 350000, INFY: 150000, HDFCBANK: 165000 }   # paise
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info

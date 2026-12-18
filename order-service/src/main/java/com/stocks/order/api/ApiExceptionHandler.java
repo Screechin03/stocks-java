@@ -1,6 +1,7 @@
 package com.stocks.order.api;
 
-import com.stocks.order.messaging.EngineGateway.EngineUnavailableException;
+import com.stocks.order.ledger.LedgerClient.LedgerUnavailableException;
+import com.stocks.order.service.OrderExceptions.HoldExpiredException;
 import com.stocks.order.service.OrderExceptions.OrderNotCancellableException;
 import com.stocks.order.service.OrderExceptions.OrderNotFoundException;
 import com.stocks.order.service.OrderExceptions.OrderRejectedException;
@@ -34,10 +35,10 @@ public class ApiExceptionHandler {
         return problem(HttpStatus.CONFLICT, "Order not cancellable", e.getMessage());
     }
 
-    /** Kafka unreachable: we could not hand the order to the engine. 503 tells the client "retry later". */
-    @ExceptionHandler(EngineUnavailableException.class)
-    ProblemDetail engineUnavailable(EngineUnavailableException e) {
-        return problem(HttpStatus.SERVICE_UNAVAILABLE, "Engine unavailable", "order could not be submitted, please retry");
+    /** Ledger down or too slow: we can't reserve funds, so we can't accept the order. 503 = "retry later". */
+    @ExceptionHandler({LedgerUnavailableException.class, HoldExpiredException.class})
+    ProblemDetail couldNotReserve(RuntimeException e) {
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, "Service unavailable", "order could not be accepted, please retry");
     }
 
     private static ProblemDetail problem(HttpStatus status, String title, String detail) {

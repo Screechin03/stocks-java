@@ -15,7 +15,12 @@
     <module>contracts</module>
     <module>engine</module>
     <module>engine-service</module>
+    <module>ledger-service</module>
     <module>order-service</module>
+    <module>auth-service</module>
+    <module>gateway-service</module>
+    <module>market-data</module>
+    <module>simulator</module>
   </modules>
 
   <properties>
@@ -27,6 +32,8 @@
     <maven.compiler.parameters>true</maven.compiler.parameters>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <spring-boot.version>4.2.0</spring-boot.version>
+    <spring-cloud.version>2026.0.1</spring-cloud.version>
+    <resilience4j.version>2.4.0</resilience4j.version>
   </properties>
 
   <!-- Sets VERSIONS in one place. It does NOT add any dependency to a module. -->
@@ -45,6 +52,20 @@
         <version>${spring-boot.version}</version>
         <type>pom</type>
         <scope>import</scope>
+      </dependency>
+
+      <!-- Spring Cloud (the gateway) has its own release train, matched to a Boot version: 2026.0.x goes with Boot 4.2 -->
+      <dependency>
+        <groupId>org.springframework.cloud</groupId>
+        <artifactId>spring-cloud-dependencies</artifactId>
+        <version>${spring-cloud.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+      <dependency>
+        <groupId>io.github.resilience4j</groupId>
+        <artifactId>resilience4j-circuitbreaker</artifactId>
+        <version>${resilience4j.version}</version>
       </dependency>
 
       <!-- Our own modules, so children can depend on each other without repeating the version -->

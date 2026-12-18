@@ -16,6 +16,7 @@ spring:
 
 server:
   port: 8082
+  address: 127.0.0.1
 
 engine:
   # Consumer threads in this instance. More than the partition count (3) is pointless: extra threads sit idle.

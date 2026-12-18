@@ -138,7 +138,7 @@ class EngineServiceKafkaTest {
         container.start();
 
         // The book comes back purely from replaying the orders topic...
-        await().atMost(Duration.ofSeconds(15)).untilAsserted(() ->
+        await().atMost(Duration.ofSeconds(15)).ignoreExceptions().untilAsserted(() ->
                 assertEquals(5, snapshots.get("HDFCBANK").orElseThrow().asks().getFirst().quantity()));
 
         // ...and a new buy matches the rebuilt resting sell.

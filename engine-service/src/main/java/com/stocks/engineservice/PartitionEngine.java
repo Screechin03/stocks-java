@@ -17,6 +17,7 @@ import com.stocks.engine.Trade;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -34,6 +35,13 @@ public final class PartitionEngine {
 
     private final MatchingEngine engine = new MatchingEngine();
     private final Map<String, Long> lastSequence = new HashMap<>();
+    /**
+     * Every order ID this partition has ever accepted. Phase 4's outbox delivers at-least-once, so the same
+     * NewOrder can arrive twice. Processing it again after the first one FILLED would trade it a second time,
+     * with no funds held for it. So: seen before → ignore, publish nothing.
+     * Rebuilt deterministically on replay, like everything else here. Grows forever until Phase 8 snapshots.
+     */
+    private final Set<Long> seenOrderIds = new HashSet<>();
 
     public List<EngineEvent> handle(OrderCommand command) {
         return switch (command) {
@@ -43,6 +51,9 @@ public final class PartitionEngine {
     }
 
     private List<EngineEvent> onNewOrder(NewOrder n) {
+        if (!seenOrderIds.add(n.orderId())) {
+            return List.of(); // duplicate delivery: already handled
+        }
         Order order;
         try {
             order = new Order(n.orderId(), n.symbol(), toEngine(n.side()), toEngine(n.type()), n.pricePaise(), n.quantity());
