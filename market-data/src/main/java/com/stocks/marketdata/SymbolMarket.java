@@ -12,6 +12,8 @@ import java.util.List;
 final class SymbolMarket {
 
     static final int BASE_SECONDS = 5;
+    private static final long IST_MILLIS = 19_800_000; // the trading day starts at midnight in India, not in UTC
+    private static final long DAY_MILLIS = 86_400_000;
     private static final int MAX_CANDLES = 5_000;   // ~7 hours of 5-second candles
     private static final int MAX_UNSENT_TRADES = 20;
 
@@ -22,7 +24,7 @@ final class SymbolMarket {
     }
 
     /** One symbol's part of a frame. trades = what happened since the previous frame. */
-    record Quote(String symbol, long open, long last, Candle candle, List<Level> bids, List<Level> asks,
+    record Quote(String symbol, DayStats day, long last, Candle candle, List<Level> bids, List<Level> asks,
                  List<Print> trades) {
     }
 
@@ -31,6 +33,7 @@ final class SymbolMarket {
     private final Deque<Print> unsent = new ArrayDeque<>();
     private List<Level> bids = List.of();
     private List<Level> asks = List.of();
+    private DayStats day;
     private long lastSequence;
     private boolean changed;
 
@@ -43,6 +46,11 @@ final class SymbolMarket {
             return; // redelivered
         }
         lastSequence = sequence;
+        long today = (epochMillis + IST_MILLIS) / DAY_MILLIS;
+        if (day == null || today > day.day()) {
+            day = DayStats.first(today, candles.isEmpty() ? 0 : candles.getLast().close(), price);
+        }
+        day = day.withTrade(price, quantity, aggressor.equals("BUY"));
         long bucket = epochMillis / 1000 / BASE_SECONDS * BASE_SECONDS;
         Candle current = candles.peekLast();
         if (current != null && bucket <= current.time()) {
@@ -98,7 +106,7 @@ final class SymbolMarket {
 
     private Quote quote(List<Print> trades) {
         Candle latest = candles.peekLast();
-        return new Quote(symbol, latest == null ? 0 : candles.getFirst().open(), latest == null ? 0 : latest.close(),
+        return new Quote(symbol, day, latest == null ? 0 : latest.close(),
                 latest, bids, asks, trades);
     }
 }

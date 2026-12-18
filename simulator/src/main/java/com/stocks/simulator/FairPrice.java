@@ -15,18 +15,41 @@ final class FairPrice {
     private static final double MAX_STEP = 0.0035;             // at most 0.35% per tick towards the target
     private static final double SHARES_PER_PERCENT = 5_000;
 
-    private final long lower;
-    private final long upper;
+    private final double noiseSize;
+    private final double maxSkew;
+    private final boolean follows;
+    private long lower;
+    private long upper;
     private double anchor;
     private double noise;
     private double skew;
     private long target;
 
     FairPrice(long start, long lower, long upper) {
+        this(start, lower, upper, false);
+    }
+
+    /**
+     * @param follows true = the target comes from a real market. Then there is hardly any noise of our own, and big
+     *                orders hardly move the price: in reality others would immediately trade it back to the index.
+     */
+    FairPrice(long start, long lower, long upper, boolean follows) {
+        this.follows = follows;
+        this.noiseSize = follows ? 0.00002 : 0.0005;
+        this.maxSkew = follows ? 0.0005 : 0.03;
         this.lower = lower;
         this.upper = upper;
         this.target = clamp(start);
         this.anchor = target;
+    }
+
+    boolean follows() {
+        return follows;
+    }
+
+    synchronized void setBand(long newLower, long newUpper) {
+        lower = newLower;
+        upper = newUpper;
     }
 
     synchronized long setTarget(long price) {
@@ -48,8 +71,8 @@ final class FairPrice {
     synchronized long next(long inventoryChange, RandomGenerator random) {
         double maxMove = anchor * MAX_STEP;
         anchor += Math.max(-maxMove, Math.min(maxMove, target - anchor));
-        noise = 0.97 * noise + 0.0005 * random.nextGaussian();
-        skew = Math.max(-0.03, Math.min(0.03, -inventoryChange / SHARES_PER_PERCENT / 100));
+        noise = 0.97 * noise + noiseSize * random.nextGaussian();
+        skew = Math.max(-maxSkew, Math.min(maxSkew, -inventoryChange / SHARES_PER_PERCENT / 100));
         return clamp(Math.round(anchor * (1 + noise + skew)));
     }
 

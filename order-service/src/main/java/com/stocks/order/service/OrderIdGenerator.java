@@ -3,30 +3,38 @@ package com.stocks.order.service;
 import org.springframework.stereotype.Component;
 
 import java.time.Clock;
+import java.time.Instant;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Unique, increasing order IDs. AtomicLong makes incrementAndGet() safe across request threads without a lock.
+ * Unique, always increasing order IDs that are also TIMESTAMPS: microseconds since 1970.
+ * ~1.8e15 fits in a JavaScript number (max safe 9e15), which matters for the React UI.
  *
- * Phase 3 change: IDs used to restart at 1, which was harmless when the engine lived and died with this service.
- * Now the engine outlives us (it rebuilds its books from Kafka), so a restarted order service handing out ID 1
- * again would collide with an order still resting in the book. Seeding with (milliseconds since 1970 × 1000)
- * keeps IDs increasing across restarts, as long as we stay under 1000 orders per millisecond on average.
- * ~1.8e15 also fits in a JavaScript number (max safe 9e15), which matters for the React UI.
+ * Two orders in the same microsecond, or a clock that was set back? Then the ID is simply the previous one + 1.
+ * updateAndGet makes "read the last, compute the next, store it" one atomic step, without a lock.
  *
- * Still wrong for multiple instances (two would hand out overlapping ranges). Real fixes: database sequence,
- * or Snowflake IDs (timestamp + machine ID + counter).
+ * Phase 8 change: the time used to be read once, at startup, and from there it only counted +1. Fine for uniqueness,
+ * but the engine now forgets IDs older than a minute, and for that an ID has to tell its age (see SeenOrders).
+ * It also starts after the highest ID in the database: if the machine's clock is wrong after a reboot, new orders must
+ * not look older than existing ones.
+ *
+ * Still wrong for multiple instances: two could pick the same microsecond. Real fix: Snowflake IDs, which put a
+ * machine number next to the timestamp.
  */
 @Component
 public class OrderIdGenerator {
 
+    private final Clock clock;
     private final AtomicLong last;
 
-    public OrderIdGenerator(Clock clock) {
-        this.last = new AtomicLong(clock.millis() * 1_000);
+    public OrderIdGenerator(Clock clock, OrderStore store) {
+        this.clock = clock;
+        this.last = new AtomicLong(store.highestId());
     }
 
     public long next() {
-        return last.incrementAndGet();
+        Instant now = clock.instant();
+        long micros = now.getEpochSecond() * 1_000_000 + now.getNano() / 1_000;
+        return last.updateAndGet(previous -> Math.max(previous + 1, micros));
     }
 }

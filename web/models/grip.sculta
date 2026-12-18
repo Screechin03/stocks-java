@@ -1,0 +1,8 @@
+# The slider you hold. x = right, z = up, -y = towards you. 1 unit = 1 unit in the scene.
+glass = box(2.5, 1.1, 1.55)
+  | bevel(all, 0.4, segs=6)
+  | cut(sphere(2.0, segs=96), at=(0, -2.41, 0))
+  | smooth(angle=35)
+  | mat("glass", color=(0.96, 0.65, 0.14), roughness=0.1)
+needle = box(2.0, 0.05, 0.07, at=(0, 0.16, 0))
+  | mat("ink", color=(0.11, 0.12, 0.11), roughness=0.5)

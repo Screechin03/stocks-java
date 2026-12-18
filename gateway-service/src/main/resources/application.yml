@@ -27,11 +27,13 @@ routes:
   ledger: http://localhost:8083
   market: http://localhost:8085
   simulator: http://localhost:8086
+  history: http://localhost:8087
 
 # Token buckets: `burst` requests at once, refilled at `per-second`. First matching rule wins.
 rate-limits:
   - { path: /auth/, burst: 10, per-second: 0.2 }        # per IP: makes password guessing hopeless
   - { path: /api/orders, burst: 40, per-second: 20 }    # per trader
+  - { path: /api/listings, burst: 10, per-second: 0.5 } # each new one costs a request to a free service
   - { path: /api/sandbox, burst: 10, per-second: 4 }
   - { path: /, burst: 100, per-second: 50 }
 

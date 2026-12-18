@@ -46,6 +46,12 @@ public class JpaOrderStore implements OrderStore {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public long highestId() {
+        return orders.highestId();
+    }
+
+    @Override
     @Transactional
     public void beginHold(long orderId) {
         holds.save(new HoldIntent(orderId, clock.instant()));

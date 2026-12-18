@@ -5,7 +5,7 @@ spring:
   task:
     scheduling:
       pool:
-        size: 2     # default is ONE thread for all @Scheduled methods: a slow sweep would stall the outbox relay
+        size: 4     # default is ONE thread for all @Scheduled methods: a slow sweep would stall the outbox relay
   mvc:
     problemdetails:
       enabled: true   # framework errors (bad JSON, @Valid failures) use the same RFC 9457 format as ours
@@ -48,11 +48,16 @@ server:
 exchange:
   tick-size-paise: 5        # ₹0.05
   max-quantity: 100000
+  listing-agent: bot-maker  # the only login that may add instruments: the simulator, which also makes their prices
   instruments:              # daily price bands (circuit limits), in rupees
     RELIANCE: { lower: 2000.00, upper: 3000.00 }
     TCS:      { lower: 3000.00, upper: 4000.00 }
     INFY:     { lower: 1200.00, upper: 1800.00 }
     HDFCBANK: { lower: 1400.00, upper: 2000.00 }
+
+triggers:
+  poll-interval-ms: 200
+  lease: 5s                 # a crashed attempt to place a stop-loss order is taken over after this
 
 ledger:
   base-url: http://localhost:8083

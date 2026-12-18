@@ -25,6 +25,11 @@ public class InMemoryOrderStore implements OrderStore {
     public boolean failWrites;
 
     @Override
+    public long highestId() {
+        return orders.keySet().stream().mapToLong(Long::longValue).max().orElse(0);
+    }
+
+    @Override
     public void beginHold(long orderId) {
         intents.put(orderId, Instant.EPOCH);
     }

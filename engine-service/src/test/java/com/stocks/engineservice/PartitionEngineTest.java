@@ -103,6 +103,36 @@ class PartitionEngineTest {
     }
 
     @Test
+    void aSnapshotPlusTheRestEqualsAFullReplay() {
+        List<OrderCommand> before = List.of(
+                limit(1, Side.BUY, 10_000, 5), limit(2, Side.SELL, 10_000, 2), limit(3, Side.SELL, 10_200, 9),
+                new NewOrder(4, "INFY", Side.BUY, OrderType.LIMIT, 5_000, 0));                // rejected: has a sequence, no book
+        List<OrderCommand> after = List.of(
+                limit(2, Side.SELL, 10_000, 2),                                                // a duplicate from BEFORE the snapshot
+                limit(5, Side.SELL, 9_900, 4), new CancelOrder(3, "TCS"),
+                new NewOrder(6, "INFY", Side.BUY, OrderType.LIMIT, 5_000, 1));
+        before.forEach(engine::handle);
+
+        PartitionEngine restored = new PartitionEngine(engine.state(4));
+
+        for (OrderCommand c : after) {
+            assertEquals(engine.handle(c), restored.handle(c), "after " + c);
+        }
+        assertEquals(engine.state(8), restored.state(8));
+    }
+
+    @Test
+    void orderIdsAreForgottenAfterAMinuteAndOldOnesStayRefused() {
+        long now = 1_800_000_000_000_000L;
+        NewOrder old = limit(now, Side.BUY, 10_000, 5);
+        engine.handle(old);
+        engine.handle(limit(now + SeenOrders.WINDOW + 1, Side.BUY, 10_000, 5));
+
+        assertEquals(List.of(now + SeenOrders.WINDOW + 1), engine.state(0).recentOrderIds(), "the snapshot stays small");
+        assertTrue(engine.handle(old).isEmpty(), "forgotten, but too old to be new");
+    }
+
+    @Test
     void replayingTheSameCommandsProducesIdenticalEvents() {
         List<OrderCommand> commands = List.of(
                 limit(1, Side.BUY, 10_000, 5), limit(2, Side.SELL, 10_100, 5),

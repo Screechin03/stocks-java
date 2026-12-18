@@ -1,4 +1,4 @@
-# Local infrastructure (Kafka + MySQL). Start:  docker compose up -d     Stop: docker compose down     Wipe data: docker compose down -v
+# Local infrastructure (Kafka + MySQL + Cassandra). Start:  docker compose up -d     Stop: docker compose down     Wipe data: docker compose down -v
 # The Java services run on your machine (mvn spring-boot:run) and connect to localhost:9092.
 services:
 
@@ -57,6 +57,25 @@ services:
       timeout: 5s
       retries: 30
 
+  cassandra:
+    image: cassandra:5.0
+    container_name: cassandra
+    ports:
+      - "9042:9042"
+    environment:
+      # By default Cassandra takes a quarter of the machine's memory. Enough for a laptop:
+      MAX_HEAP_SIZE: 512M
+      HEAP_NEWSIZE: 128M
+      # One node has nobody to gossip with, so don't wait for the neighbours at startup.
+      JVM_EXTRA_OPTS: -Dcassandra.skip_wait_for_gossip_to_settle=0
+    volumes:
+      - cassandra-data:/var/lib/cassandra
+    healthcheck:
+      test: ["CMD-SHELL", "nodetool statusbinary | grep -qx running"]   # ready for CQL clients
+      interval: 5s
+      timeout: 10s
+      retries: 40
+
   # A web UI to SEE topics, partitions, messages, consumer groups and their lag:  http://localhost:8090
   kafka-ui:
     image: kafbat/kafka-ui:v1.5.1
@@ -73,3 +92,4 @@ services:
 volumes:
   kafka-data:
   mysql-data:
+  cassandra-data:

@@ -1,12 +1,11 @@
 package com.stocks.order.service;
 
+import com.stocks.contracts.OrderCommand;
 import com.stocks.contracts.OrderCommand.CancelOrder;
 import com.stocks.contracts.OrderCommand.NewOrder;
 import com.stocks.contracts.OrderType;
 import com.stocks.contracts.Side;
-import com.stocks.order.config.ExchangeProperties;
-import com.stocks.order.config.ExchangeProperties.PriceBand;
-import com.stocks.order.domain.Money;
+import com.stocks.order.domain.Instrument;
 import com.stocks.order.domain.OrderRecord;
 import com.stocks.order.ledger.LedgerClient;
 import com.stocks.order.ledger.LedgerClient.HoldOutcome;
@@ -20,7 +19,7 @@ import org.springframework.stereotype.Service;
 
 import java.time.Clock;
 import java.util.List;
-import java.util.Locale;
+import java.util.function.BiConsumer;
 
 /**
  * Business rules for orders. Knows nothing about HTTP, Kafka or SQL: it talks to OrderStore and LedgerClient
@@ -35,15 +34,15 @@ public class OrderService {
 
     private static final Logger log = LoggerFactory.getLogger(OrderService.class);
 
-    private final ExchangeProperties exchange;
+    private final Instruments instruments;
     private final OrderStore store;
     private final LedgerClient ledger;
     private final OrderIdGenerator ids;
     private final Clock clock;
 
-    public OrderService(ExchangeProperties exchange, OrderStore store, LedgerClient ledger,
+    public OrderService(Instruments instruments, OrderStore store, LedgerClient ledger,
                         OrderIdGenerator ids, Clock clock) {
-        this.exchange = exchange;
+        this.instruments = instruments;
         this.store = store;
         this.ledger = ledger;
         this.ids = ids;
@@ -58,19 +57,25 @@ public class OrderService {
      * the hold INTENT behind, and HoldSweeper releases the hold. So there is no undo code in here at all.
      */
     public OrderRecord place(String traderId, PlaceOrderCommand cmd) {
-        String symbol = requireKnownSymbol(cmd.symbol());
-        PriceBand band = exchange.instruments().get(symbol);
-        if (cmd.quantity() > exchange.maxQuantity()) {
-            throw new OrderRejectedException("quantity " + cmd.quantity() + " exceeds max " + exchange.maxQuantity());
-        }
-        long pricePaise = validatePrice(cmd, band);
+        return place(traderId, cmd, ids.next(), store::insertWithCommand);
+    }
 
-        OrderRecord order = OrderRecord.newOrder(ids.next(), traderId, symbol, cmd.side(), cmd.type(),
+    /**
+     * @param orderId chosen by the caller, so a trigger can write down which order it is about to place
+     * @param save    step 3. A trigger saves a little more in the same transaction.
+     */
+    OrderRecord place(String traderId, PlaceOrderCommand cmd, long orderId, BiConsumer<OrderRecord, OrderCommand> save) {
+        Instrument instrument = instruments.require(cmd.symbol());
+        String symbol = instrument.symbol();
+        instruments.validQuantity(cmd.quantity());
+        long pricePaise = validatePrice(cmd, instrument);
+
+        OrderRecord order = OrderRecord.newOrder(orderId, traderId, symbol, cmd.side(), cmd.type(),
                 pricePaise, cmd.quantity(), clock.instant());
 
         // Step 2: reserve BEFORE the order can reach the engine. The engine never checks balances.
         long holdPrice = cmd.side() == Side.SELL ? 0
-                : cmd.type() == OrderType.MARKET ? Money.toPaise(band.upper()) // worst case a market buy can pay
+                : cmd.type() == OrderType.MARKET ? instrument.upper() // worst case a market buy can pay
                 : pricePaise;
         store.beginHold(order.id());
         HoldOutcome hold = ledger.placeHold(new HoldRequest(order.id(), traderId, symbol, cmd.side(),
@@ -81,7 +86,7 @@ public class OrderService {
         }
 
         // Step 3: order + its outbox message, atomically.
-        store.insertWithCommand(order,
+        save.accept(order,
                 new NewOrder(order.id(), symbol, cmd.side(), cmd.type(), pricePaise, cmd.quantity()));
 
         log.info("accepted order {} {} {} {} x{} @{} for {}", order.id(), cmd.side(), cmd.type(), symbol,
@@ -100,7 +105,7 @@ public class OrderService {
     }
 
     public List<OrderRecord> active(String traderId, String symbol) {
-        return store.findActive(traderId, requireKnownSymbol(symbol));
+        return store.findActive(traderId, instruments.require(symbol).symbol());
     }
 
     /** Queues a cancel for the engine. The result arrives asynchronously as a CANCELLED event. */
@@ -113,15 +118,7 @@ public class OrderService {
         return order;
     }
 
-    private String requireKnownSymbol(String raw) {
-        String symbol = raw.trim().toUpperCase(Locale.ROOT);
-        if (!exchange.symbols().contains(symbol)) {
-            throw new OrderRejectedException("unknown symbol " + symbol);
-        }
-        return symbol;
-    }
-
-    private long validatePrice(PlaceOrderCommand cmd, PriceBand band) {
+    private long validatePrice(PlaceOrderCommand cmd, Instrument instrument) {
         if (cmd.type() == OrderType.MARKET) {
             if (cmd.price() != null) {
                 throw new OrderRejectedException("market orders must not have a price");
@@ -131,22 +128,6 @@ public class OrderService {
         if (cmd.price() == null) {
             throw new OrderRejectedException("limit orders need a price");
         }
-        long paise;
-        try {
-            paise = Money.toPaise(cmd.price());
-        } catch (IllegalArgumentException e) {
-            throw new OrderRejectedException(e.getMessage());
-        }
-        if (paise % exchange.tickSizePaise() != 0) {
-            throw new OrderRejectedException("price must be a multiple of ₹"
-                    + Money.toRupees(exchange.tickSizePaise()) + " (tick size)");
-        }
-        long lower = Money.toPaise(band.lower());
-        long upper = Money.toPaise(band.upper());
-        if (paise < lower || paise > upper) {
-            throw new OrderRejectedException("price outside today's band ₹" + Money.toRupees(lower)
-                    + " – ₹" + Money.toRupees(upper));
-        }
-        return paise;
+        return instruments.validPrice(cmd.price(), instrument);
     }
 }

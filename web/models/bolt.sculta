@@ -1,0 +1,8 @@
+# Hex socket bolt that holds the board to the table.
+bolt = cyl(0.46, 0.34, axis=y, segs=64)
+  | bevel(sharp, 0.06, segs=3)
+  | cut(cyl(0.22, 0.4, axis=y, segs=6), at=(0, -0.2, 0))
+  | smooth(angle=35)
+  | mat("steel", color=(0.72, 0.74, 0.71), metallic=0.85, roughness=0.3)
+socket = cyl(0.215, 0.03, axis=y, segs=6, at=(0, -0.06, 0))
+  | mat("ink", color=(0.11, 0.12, 0.11), roughness=0.9)

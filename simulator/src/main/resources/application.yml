@@ -1,6 +1,10 @@
 spring:
   application:
     name: simulator
+  task:
+    scheduling:
+      pool:
+        size: 2                # a slow price source must not stop the bots
 
 server:
   port: 8086
@@ -13,6 +17,13 @@ simulator:
   bot-password: ${BOT_PASSWORD:local-bots-only}
   tick-ms: 500
   start-prices: { RELIANCE: 250000, TCS: 350000, INFY: 150000, HDFCBANK: 165000 }   # paise
+
+feed:                          # real indices and shares, see Listings
+  url: https://query1.finance.yahoo.com
+  poll-open: 10s               # while the real market trades
+  poll-closed: 5m
+  replay-speed: 10             # market closed: its last session again, 10 minutes per minute
+  max: 8                       # every market costs about 10 requests per second
 
 management:
   endpoints:

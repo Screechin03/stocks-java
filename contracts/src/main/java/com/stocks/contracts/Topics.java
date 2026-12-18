@@ -12,6 +12,12 @@ public final class Topics {
     /** Facts OUT of the engine (trades, order state changes). Key = symbol. Written by engine-service. */
     public static final String EXECUTIONS = "executions";
 
+    /** The engine's own snapshots, one per "orders" partition. Compacted. Nobody else reads it. */
+    public static final String ENGINE_SNAPSHOTS = "engine-snapshots";
+
+    /** Who bought or sold what (two per trade). Key = trader. Written by ledger-service after settlement. */
+    public static final String FILLS = "fills";
+
     /**
      * Partitions per topic = the maximum number of engine threads that can work in parallel.
      * Every symbol hashes to exactly one partition, so all orders for one symbol stay in order.

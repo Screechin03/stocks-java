@@ -6,6 +6,9 @@ import org.apache.kafka.common.config.TopicConfig;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.kafka.config.TopicBuilder;
+import org.springframework.kafka.listener.CommonErrorHandler;
+import org.springframework.kafka.listener.DefaultErrorHandler;
+import org.springframework.util.backoff.FixedBackOff;
 
 /**
  * Same definitions as in engine-service, so whichever service starts first creates the topics correctly
@@ -25,5 +28,15 @@ public class KafkaTopicsConfig {
     @Bean
     NewTopic executionsTopic() {
         return TopicBuilder.name(Topics.EXECUTIONS).partitions(Topics.PARTITIONS).replicas(1).build();
+    }
+
+    /**
+     * The database is down? Then every event after this one would fail too, so wait and try the SAME event again, for
+     * as long as it takes. Spring's default gives up after 10 quick tries and moves on: a stop-loss would miss its
+     * price. Unreadable messages never get here, the listener skips them itself.
+     */
+    @Bean
+    CommonErrorHandler retryForever() {
+        return new DefaultErrorHandler(new FixedBackOff(1_000, FixedBackOff.UNLIMITED_ATTEMPTS));
     }
 }

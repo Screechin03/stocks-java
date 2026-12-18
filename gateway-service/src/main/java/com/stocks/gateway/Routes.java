@@ -28,12 +28,17 @@ public class Routes {
 
     @Bean
     RouterFunction<ServerResponse> orders(@Value("${routes.orders}") String target) {
-        return proxy("orders", path("/api/orders/**").or(path("/api/instruments")), target);
+        return proxy("orders", path("/api/orders/**").or(path("/api/triggers/**")).or(path("/api/instruments")), target);
     }
 
     @Bean
     RouterFunction<ServerResponse> me(@Value("${routes.ledger}") String target) {
         return proxy("me", path("/api/me/**"), target);
+    }
+
+    @Bean
+    RouterFunction<ServerResponse> history(@Value("${routes.history}") String target) {
+        return proxy("history", path("/api/history/**"), target);
     }
 
     @Bean
@@ -43,7 +48,7 @@ public class Routes {
 
     @Bean
     RouterFunction<ServerResponse> sandbox(@Value("${routes.simulator}") String target) {
-        return proxy("sandbox", path("/api/sandbox/**"), target);
+        return proxy("sandbox", path("/api/sandbox/**").or(path("/api/listings")), target);
     }
 
     @Bean

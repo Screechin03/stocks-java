@@ -1,6 +1,8 @@
 package com.stocks.simulator;
 
 import com.stocks.simulator.MarketSimulator.Market;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -39,7 +41,11 @@ class SandboxController {
     }
 
     @PostMapping("/{symbol}")
-    ResponseEntity<Target> push(@PathVariable String symbol, @RequestBody Push push) {
+    ResponseEntity<?> push(@PathVariable String symbol, @RequestBody Push push) {
+        if (simulator.find(symbol).filter(m -> m.fair().follows()).isPresent()) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT,
+                    symbol + " follows the real market. Nobody can push that one."));
+        }
         return ResponseEntity.of(simulator.find(symbol).map(m -> {
             m.fair().setTarget(push.price());
             return view(m);

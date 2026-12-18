@@ -5,6 +5,8 @@ import com.stocks.order.service.OrderExceptions.HoldExpiredException;
 import com.stocks.order.service.OrderExceptions.OrderNotCancellableException;
 import com.stocks.order.service.OrderExceptions.OrderNotFoundException;
 import com.stocks.order.service.OrderExceptions.OrderRejectedException;
+import com.stocks.order.service.OrderExceptions.TriggerNotFoundException;
+import com.stocks.order.service.OrderExceptions.TriggerOverException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -33,6 +35,16 @@ public class ApiExceptionHandler {
     @ExceptionHandler(OrderNotCancellableException.class)
     ProblemDetail notCancellable(OrderNotCancellableException e) {
         return problem(HttpStatus.CONFLICT, "Order not cancellable", e.getMessage());
+    }
+
+    @ExceptionHandler(TriggerNotFoundException.class)
+    ProblemDetail notFound(TriggerNotFoundException e) {
+        return problem(HttpStatus.NOT_FOUND, "Trigger not found", e.getMessage());
+    }
+
+    @ExceptionHandler(TriggerOverException.class)
+    ProblemDetail over(TriggerOverException e) {
+        return problem(HttpStatus.CONFLICT, "Trigger is over", e.getMessage());
     }
 
     /** Ledger down or too slow: we can't reserve funds, so we can't accept the order. 503 = "retry later". */

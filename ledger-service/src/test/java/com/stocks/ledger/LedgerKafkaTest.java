@@ -4,6 +4,7 @@ import com.stocks.contracts.EngineEvent;
 import com.stocks.contracts.EngineEvent.OrderState;
 import com.stocks.contracts.EngineEvent.OrderUpdated;
 import com.stocks.contracts.EngineEvent.TradeExecuted;
+import com.stocks.contracts.FillRecorded;
 import com.stocks.contracts.MessageCodec;
 import com.stocks.contracts.Side;
 import com.stocks.contracts.Topics;
@@ -22,6 +23,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.kafka.core.DefaultKafkaConsumerFactory;
 import org.springframework.kafka.core.DefaultKafkaProducerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
@@ -30,7 +32,11 @@ import org.springframework.kafka.test.context.EmbeddedKafka;
 import org.springframework.kafka.test.utils.KafkaTestUtils;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.*;
@@ -44,6 +50,7 @@ class LedgerKafkaTest {
     @Autowired EmbeddedKafkaBroker broker;
     @Autowired LedgerService ledger;
     @Autowired Reconciliation reconciliation;
+    @Autowired JdbcClient jdbc;
 
     private void publish(EngineEvent event) {
         Map<String, Object> props = KafkaTestUtils.producerProps(broker);
@@ -76,6 +83,32 @@ class LedgerKafkaTest {
             assertEquals(6, available("k-alice", "TCS"), "the 6 unsold shares were released");
         });
         assertTrue(reconciliation.run().ok());
+
+        // ...and the ledger tells the world who traded: one fill per side, although the trade arrived twice.
+        Map<String, FillRecorded> fills = new HashMap<>();
+        List<String> received = new ArrayList<>();
+        try (Consumer<String, String> reader = reader("fills-reader")) {
+            reader.subscribe(List.of(Topics.FILLS));
+            await().atMost(Duration.ofSeconds(20)).untilAsserted(() -> {
+                reader.poll(Duration.ofMillis(200)).forEach(r -> {
+                    received.add(r.key());
+                    fills.put(r.key(), MessageCodec.decodeFill(r.value()));
+                });
+                assertEquals(Set.of("k-alice", "k-bob"), fills.keySet());
+            });
+        }
+        assertEquals(2, received.size());
+        assertEquals(Side.BUY, fills.get("k-bob").side());
+        assertEquals(350_000, fills.get("k-alice").pricePaise());
+        await().untilAsserted(() -> assertEquals(0L, jdbc.sql("SELECT COUNT(*) FROM fills WHERE published_at IS NULL")
+                .query(Long.class).single()));
+    }
+
+    private Consumer<String, String> reader(String group) {
+        Map<String, Object> props = KafkaTestUtils.consumerProps(broker, group, false);
+        props.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class);
+        props.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class);
+        return new DefaultKafkaConsumerFactory<String, String>(props).createConsumer();
     }
 
     @Test
@@ -83,11 +116,8 @@ class LedgerKafkaTest {
         // A trade for orders the ledger has never seen: no hold exists, so it can't be settled.
         publish(new TradeExecuted("INFY-9", "INFY", 9, "INFY-ghost", 150_000, 1, 991, 992, Side.BUY, 0, 0));
 
-        Map<String, Object> props = KafkaTestUtils.consumerProps(broker, "dlt-reader", false);
-        props.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class);
-        props.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class);
-        try (Consumer<String, String> dlt = new DefaultKafkaConsumerFactory<String, String>(props).createConsumer()) {
-            dlt.subscribe(java.util.List.of(LedgerKafkaConfig.DEAD_LETTERS));
+        try (Consumer<String, String> dlt = reader("dlt-reader")) {
+            dlt.subscribe(List.of(LedgerKafkaConfig.DEAD_LETTERS));
             ConsumerRecord<String, String> dead = KafkaTestUtils.getSingleRecord(dlt, LedgerKafkaConfig.DEAD_LETTERS,
                     Duration.ofSeconds(20));
             assertTrue(dead.value().contains("INFY-ghost"));

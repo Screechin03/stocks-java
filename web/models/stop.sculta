@@ -1,0 +1,11 @@
+# A clamp on the slider's rail: your stop-loss or target. x = right, z = up, -y = towards you.
+clamp = box(2.1, 0.86, 0.5)
+  | bevel(all, 0.14, segs=5)
+  | cut(box(1.38, 0.5, 0.8), at=(0, 0.42, 0))
+  | smooth(angle=35)
+  | mat("glass", color=(0.96, 0.65, 0.14), roughness=0.2)
+knob = cyl(0.23, 0.36, axis=x, segs=10)
+  | bevel(sharp, 0.04, segs=3)
+  | move((1.24, 0, 0))
+  | smooth(angle=30)
+  | mat("steel", color=(0.72, 0.74, 0.71), metallic=0.85, roughness=0.3)

@@ -18,6 +18,7 @@ import com.stocks.order.ledger.LedgerClient.LedgerUnavailableException;
 import com.stocks.order.domain.OrderRecord;
 import com.stocks.order.service.OrderExceptions.HoldExpiredException;
 import com.stocks.order.service.OrderStore;
+import com.stocks.order.service.TriggerStore;
 import com.stocks.order.support.MySqlContainerConfig;
 import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
@@ -62,6 +63,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -71,7 +73,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * The test plays the ENGINE's role: it reads the commands order-service publishes (via the outbox relay),
  * and publishes engine events back.
  */
-@SpringBootTest(properties = "spring.kafka.bootstrap-servers=${spring.embedded.kafka.brokers}")
+@SpringBootTest(properties = {"spring.kafka.bootstrap-servers=${spring.embedded.kafka.brokers}",
+        "ledger.abandoned-after=2s", "ledger.sweep-interval-ms=300", "triggers.lease=1s"})
 @EmbeddedKafka(partitions = Topics.PARTITIONS, brokerProperties = { // transactions on a single broker
         "transaction.state.log.replication.factor=1", "transaction.state.log.min.isr=1"})
 @AutoConfigureMockMvc
@@ -81,6 +84,7 @@ class OrderApiIntegrationTest {
     @Autowired MockMvc mvc;
     @Autowired EmbeddedKafkaBroker broker;
     @Autowired OrderStore store;
+    @Autowired TriggerStore triggers;
 
     /** Replaces the real HttpLedgerClient bean in the context with a Mockito mock we control per test. */
     @MockitoBean LedgerClient ledger;
@@ -274,7 +278,7 @@ class OrderApiIntegrationTest {
         placeOrder("alice", """
                 {"symbol":"RELIANCE","side":"BUY","type":"LIMIT","price":"3500.00","quantity":1}""")
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.detail").value("price outside today's band ₹2000.00 – ₹3000.00"));
+                .andExpect(jsonPath("$.detail").value("price outside today's band ₹2000.00 to ₹3000.00"));
     }
 
     @Test
@@ -317,5 +321,165 @@ class OrderApiIntegrationTest {
         mvc.perform(get("/actuator/health"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("UP"));
+    }
+
+    // ---- stop-loss and target ----
+
+    private static TradeExecuted trade(String symbol, long price) {
+        return new TradeExecuted(symbol + "-x", symbol, 1, symbol + "-x", price, 1, 1, 2, Side.BUY, 0, 0);
+    }
+
+    private ResultActions trigger(String trader, String json) throws Exception {
+        return mvc.perform(post("/api/triggers").with(trader(trader)).contentType(MediaType.APPLICATION_JSON).content(json));
+    }
+
+    private long triggerId(String trader, String json) throws Exception {
+        String body = trigger(trader, json).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        return ((Number) JsonPath.read(body, "$.id")).longValue();
+    }
+
+    private void awaitTrigger(String trader, String status) {
+        await().atMost(Duration.ofSeconds(15)).untilAsserted(() -> mvc.perform(get("/api/triggers").with(trader(trader)))
+                .andExpect(jsonPath("$[0].status").value(status)));
+    }
+
+    @Test
+    void stopAndTargetPlaceOneMarketOrderBetweenThem() throws Exception {
+        triggerId("stella", """
+                {"symbol":"TCS","side":"SELL","quantity":5,"lower":"3400.00","upper":"3600.00"}""");
+
+        publish(trade("TCS", 350_000));
+        publish(trade("TCS", 339_500)); // through the stop
+        publish(trade("TCS", 360_500)); // and through the target, a moment later
+        awaitTrigger("stella", "DONE");
+        Thread.sleep(600); // time for a second order, which must not come
+
+        List<OrderRecord> placed = store.findRecent("stella");
+        assertEquals(1, placed.size(), "the shares are sold once");
+        assertEquals(com.stocks.contracts.OrderType.MARKET, placed.getFirst().type());
+        assertEquals(5, placed.getFirst().quantity());
+        awaitCommand(placed.getFirst().id(), NewOrder.class);
+        mvc.perform(get("/api/triggers").with(trader("stella")))
+                .andExpect(jsonPath("$[0].firedPrice").value(3395.00))
+                .andExpect(jsonPath("$[0].orderId").value(placed.getFirst().id()));
+    }
+
+    @Test
+    void aTradeFromBeforeTheTriggerDoesNotFireIt() throws Exception {
+        triggerId("olga", """
+                {"symbol":"INFY","side":"SELL","quantity":1,"lower":"1300.00"}""");
+        engineProducer.send(Topics.EXECUTIONS, null, System.currentTimeMillis() - 60_000, "INFY",
+                MessageCodec.encode(trade("INFY", 125_000)));
+        Thread.sleep(800);
+        awaitTrigger("olga", "WAITING");
+    }
+
+    @Test
+    void ifTheLedgerIsDownTheOrderIsPlacedLaterAndOnlyOnce() throws Exception {
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        when(ledger.placeHold(any())).thenAnswer(i -> {
+            if (calls.incrementAndGet() == 1) throw new LedgerUnavailableException("read timed out", null);
+            return HoldOutcome.HELD;
+        });
+        triggerId("lena", """
+                {"symbol":"HDFCBANK","side":"SELL","quantity":2,"upper":"1900.00"}""");
+        publish(trade("HDFCBANK", 190_000));
+
+        awaitTrigger("lena", "DONE");
+        assertEquals(1, store.findRecent("lena").size());
+        assertEquals(2, calls.get());
+        verify(ledger).releaseHold(org.mockito.ArgumentMatchers.longThat(id -> id != store.findRecent("lena").getFirst().id()));
+    }
+
+    @Test
+    void withoutSharesItFailsAndSaysWhy() throws Exception {
+        when(ledger.placeHold(any())).thenReturn(HoldOutcome.INSUFFICIENT_FUNDS);
+        triggerId("nora", """
+                {"symbol":"HDFCBANK","side":"SELL","quantity":2,"lower":"1450.00"}""");
+        publish(trade("HDFCBANK", 144_000));
+
+        awaitTrigger("nora", "FAILED");
+        mvc.perform(get("/api/triggers").with(trader("nora"))).andExpect(jsonPath("$[0].reason").value("insufficient shares"));
+    }
+
+    /** The scary case: a process freezes after taking the trigger, another one takes over, then the first wakes up. */
+    @Test
+    void anAttemptThatLostItsLeaseCannotPlaceASecondOrder() {
+        Instant now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS).minusSeconds(100);
+        long id = triggers.create("fred", "FROZEN", Side.SELL, 1, 100L, null, now);
+        assertEquals(1, triggers.fire("FROZEN", 90, now, now.plusSeconds(1000))); // not due yet for the real runner
+        Instant due = now.plusSeconds(1000);
+        assertTrue(triggers.lease(71, due, due.plusSeconds(5)).isPresent());
+        assertTrue(triggers.lease(72, due, due.plusSeconds(5)).isEmpty(), "taken");
+        assertTrue(triggers.lease(72, due.plusSeconds(6), due.plusSeconds(11)).isPresent(), "the lease ran out");
+
+        store.beginHold(71);
+        // Thrown as IllegalStateException. @Repository translates it into Spring's own data access exceptions on the way out.
+        assertThrows(org.springframework.dao.InvalidDataAccessApiUsageException.class, () -> triggers.complete(id, record(71), new NewOrder(71, "FROZEN", Side.SELL,
+                com.stocks.contracts.OrderType.MARKET, 0, 1)));
+        assertTrue(store.findById(71).isEmpty(), "rolled back together with the trigger update");
+
+        store.beginHold(72);
+        triggers.complete(id, record(72), new CancelOrder(72, "FROZEN"));
+        assertTrue(store.findById(72).isPresent());
+    }
+
+    private static OrderRecord record(long id) {
+        return OrderRecord.newOrder(id, "fred", "FROZEN", Side.SELL, com.stocks.contracts.OrderType.MARKET, 0, 1,
+                Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS));
+    }
+
+    @Test
+    void triggersCanBeChangedAndCancelledByTheirOwnerOnly() throws Exception {
+        long id = triggerId("carl", """
+                {"symbol":"RELIANCE","side":"SELL","quantity":3,"lower":"2100.00"}""");
+        String moved = """
+                {"quantity":3,"lower":"2150.00","upper":"2900.00"}""";
+
+        mvc.perform(put("/api/triggers/{id}", id).with(trader("mallory")).contentType(MediaType.APPLICATION_JSON).content(moved))
+                .andExpect(status().isNotFound());
+        mvc.perform(delete("/api/triggers/{id}", id).with(trader("mallory"))).andExpect(status().isNotFound());
+        mvc.perform(put("/api/triggers/{id}", id).with(trader("carl")).contentType(MediaType.APPLICATION_JSON).content(moved))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.lower").value(2150.00)).andExpect(jsonPath("$.upper").value(2900.00));
+        mvc.perform(delete("/api/triggers/{id}", id).with(trader("carl"))).andExpect(status().isNoContent());
+        mvc.perform(delete("/api/triggers/{id}", id).with(trader("carl"))).andExpect(status().isConflict());
+    }
+
+    @Test
+    void nonsenseTriggersAreRefused() throws Exception {
+        for (String json : new String[]{
+                """
+                {"symbol":"RELIANCE","side":"SELL","quantity":3}""",
+                """
+                {"symbol":"RELIANCE","side":"SELL","quantity":3,"lower":"2600.00","upper":"2500.00"}""",
+                """
+                {"symbol":"RELIANCE","side":"SELL","quantity":3,"lower":"1000.00"}""",
+                """
+                {"symbol":"RELIANCE","side":"SELL","quantity":0,"lower":"2100.00"}"""}) {
+            trigger("carl", json).andExpect(status().isBadRequest());
+        }
+    }
+
+    // ---- listings ----
+
+    private ResultActions list(String who, String symbol, String source) throws Exception {
+        return mvc.perform(put("/api/instruments/{s}", symbol).with(trader(who)).contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"name":"NIFTY 50","source":"%s","lower":2000000,"upper":3000000}""".formatted(source)));
+    }
+
+    @Test
+    void onlyTheListingAgentCanAddInstrumentsAndThenTheyAreTradable() throws Exception {
+        list("alice", "NIFTY50", "^NSEI").andExpect(status().isForbidden());
+        list("bot-maker", "NIFTY50", "^NSEI").andExpect(status().isNoContent());
+        list("bot-maker", "NIFTY50", "^NSEI").andExpect(status().isNoContent()); // saying it twice is fine
+        list("bot-maker", "NIFTYAGAIN", "^NSEI").andExpect(status().isBadRequest());
+        list("bot-maker", "TCS", "TCS.NS").andExpect(status().isBadRequest());
+
+        mvc.perform(get("/api/instruments")).andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.symbol == 'NIFTY50')].source").value("^NSEI"))
+                .andExpect(jsonPath("$.length()").value(5));
+        placeAndGetId("alice", """
+                {"symbol":"NIFTY50","side":"BUY","type":"LIMIT","price":"25700.00","quantity":1}""");
     }
 }

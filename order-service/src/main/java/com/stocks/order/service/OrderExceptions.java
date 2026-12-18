@@ -33,4 +33,18 @@ public final class OrderExceptions {
             super("order " + id + " cannot be cancelled in status " + status);
         }
     }
+
+    /** No such trigger, or it belongs to someone else. → 404 */
+    public static class TriggerNotFoundException extends RuntimeException {
+        public TriggerNotFoundException(long id) {
+            super("trigger " + id + " not found");
+        }
+    }
+
+    /** It fired or was cancelled a moment ago. → 409 */
+    public static class TriggerOverException extends RuntimeException {
+        public TriggerOverException() {
+            super("too late, this one has already fired or was cancelled");
+        }
+    }
 }

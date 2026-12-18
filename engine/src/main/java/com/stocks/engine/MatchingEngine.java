@@ -1,6 +1,8 @@
 package com.stocks.engine;
 
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -21,6 +23,18 @@ public final class MatchingEngine {
     public CancelResult cancel(String symbol, long orderId) {
         OrderBook book = books.get(symbol);
         return book == null ? CancelResult.notFound(orderId) : book.cancel(orderId);
+    }
+
+    public List<BookState> state() {
+        return books.values().stream().map(OrderBook::state)
+                .sorted(Comparator.comparing(BookState::symbol)) // HashMap order is arbitrary; equal engines → equal states
+                .toList();
+    }
+
+    public static MatchingEngine restore(List<BookState> states) {
+        MatchingEngine engine = new MatchingEngine();
+        states.forEach(s -> engine.books.put(s.symbol(), OrderBook.restore(s)));
+        return engine;
     }
 
     public Optional<OrderBook> book(String symbol) {

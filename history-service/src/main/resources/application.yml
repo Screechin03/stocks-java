@@ -1,0 +1,35 @@
+spring:
+  application:
+    name: history-service
+  cassandra:
+    contact-points: localhost:9042
+    local-datacenter: datacenter1      # the driver only talks to nodes in this data centre
+    request:
+      # A majority of the replicas in our data centre must answer, for writes AND reads. 2 of 3 + 2 of 3 always overlap
+      # in one node, so a read sees the latest write. (With our single local node it's simply 1 of 1.)
+      consistency: local_quorum
+      timeout: 5s
+  kafka:
+    bootstrap-servers: localhost:9092
+    consumer:
+      auto-offset-reset: earliest
+      isolation-level: read_committed
+  mvc:
+    problemdetails:
+      enabled: true
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          jwk-set-uri: http://localhost:8084/.well-known/jwks.json
+          issuer-uri: stocks-auth
+
+server:
+  port: 8087
+  address: 127.0.0.1
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info

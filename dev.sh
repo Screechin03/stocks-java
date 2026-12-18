@@ -12,7 +12,7 @@ cd "$(dirname "$0")"
 RUN=.run
 COMPOSE=${COMPOSE:-docker compose}
 # start order = who needs whom: auth first, the bots last
-SERVICES=(auth-service:8084 ledger-service:8083 engine-service:8082 order-service:8081 market-data:8085 gateway-service:8080 simulator:8086)
+SERVICES=(auth-service:8084 ledger-service:8083 engine-service:8082 order-service:8081 market-data:8085 history-service:8087 gateway-service:8080 simulator:8086)
 
 java_21() {
   [ -x /usr/libexec/java_home ] && export JAVA_HOME=$(/usr/libexec/java_home -v 21)
@@ -59,7 +59,7 @@ restart() {
 up() {
   java_21
   mkdir -p $RUN
-  $COMPOSE up -d --wait kafka mysql
+  $COMPOSE up -d --wait kafka mysql cassandra
   # The init script only runs on an EMPTY volume. It is idempotent, so run it again for databases added later.
   docker exec -i mysql mysql -uroot -proot < infra/mysql/01-databases.sql 2>/dev/null
 
@@ -78,7 +78,7 @@ up() {
 }
 
 down() {
-  for entry in web simulator gateway-service market-data order-service engine-service ledger-service auth-service; do
+  for entry in web simulator gateway-service history-service market-data order-service engine-service ledger-service auth-service; do
     stop_one "$entry"
   done
   $COMPOSE stop

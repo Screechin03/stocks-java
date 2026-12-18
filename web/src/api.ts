@@ -1,12 +1,22 @@
-export interface Instrument { symbol: string; lower: number; upper: number; tickSize: number }
+/** source: the real index or share it follows. null = our own market, which anybody can push. */
+export interface Instrument { symbol: string; name: string | null; source: string | null; lower: number; upper: number; tickSize: number }
 export interface Position { symbol: string; available: number; held: number; cost: number }
-export interface Fill { tradeId: string; orderId: number; symbol: string; side: 'BUY' | 'SELL'; quantity: number; pricePaise: number; at: string }
-export interface Portfolio { trader: string; cashAvailable: number; cashHeld: number; realisedPnl: number; positions: Position[]; recentFills: Fill[] }
+export interface Trade { tradeId: string; orderId: number; symbol: string; side: 'BUY' | 'SELL'; quantity: number; pricePaise: number; at: string }
+export interface Portfolio { trader: string; cashAvailable: number; cashHeld: number; realisedPnl: number; positions: Position[]; recentFills: Trade[] }
 export interface Order {
   id: number; symbol: string; side: 'BUY' | 'SELL'; type: 'LIMIT' | 'MARKET'; price: number | null; quantity: number;
   filledQuantity: number; status: 'PENDING_NEW' | 'OPEN' | 'PARTIALLY_FILLED' | 'FILLED' | 'CANCELLED' | 'EXPIRED' | 'REJECTED';
   rejectReason: string | null; createdAt: string;
 }
+/** Prices in rupees. One of the two may be missing. */
+export interface Trigger {
+  id: number; symbol: string; side: 'BUY' | 'SELL'; quantity: number; lower: number | null; upper: number | null;
+  status: 'WAITING' | 'FIRED' | 'DONE' | 'FAILED' | 'CANCELLED'; firedPrice: number | null; orderId: number | null;
+  reason: string | null; updatedAt: string;
+}
+export interface NewTrigger { symbol: string; side: string; quantity: number; lower?: string; upper?: string }
+/** A real market we follow. REPLAY = it is closed and its last session runs again. `at` is the moment the price is from. */
+export interface Listing { symbol: string; name: string; state: 'LIVE' | 'REPLAY' | 'LATE'; price: number; previousClose: number; at: string }
 export interface Session { accessToken: string; username: string; expiresAt: string }
 
 export const isActive = (o: Order) => o.status === 'PENDING_NEW' || o.status === 'OPEN' || o.status === 'PARTIALLY_FILLED';
@@ -66,5 +76,14 @@ export const api = {
   orders: () => call<Order[]>('GET', '/api/orders'),
   place: (o: { symbol: string; side: string; type: string; quantity: number; price?: string }) => call<Order>('POST', '/api/orders', o),
   cancel: (id: number) => call<Order>('DELETE', `/api/orders/${id}`),
+  triggers: () => call<Trigger[]>('GET', '/api/triggers'),
+  addTrigger: (t: NewTrigger) => call<Trigger>('POST', '/api/triggers', t),
+  changeTrigger: (id: number, t: { quantity: number; lower: number | null; upper: number | null }) => call<Trigger>('PUT', `/api/triggers/${id}`, t),
+  cancelTrigger: (id: number) => call<void>('DELETE', `/api/triggers/${id}`),
+  listings: () => call<Listing[]>('GET', '/api/listings'),
+  follow: (link: string) => call<Listing>('POST', '/api/listings', { link }),
+  /** One page, newest first. `before` is the `next` of the previous page. */
+  history: (symbol?: string, before?: string | null) =>
+    call<{ trades: Trade[]; next: string | null }>('GET', `/api/history/trades?${new URLSearchParams({ ...(symbol ? { symbol } : {}), ...(before ? { before } : {}) })}`),
   push: (symbol: string, price: number) => call<{ price: number }>('POST', `/api/sandbox/${symbol}`, { price }),
 };

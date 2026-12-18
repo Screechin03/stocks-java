@@ -25,6 +25,11 @@ public class LedgerKafkaConfig {
         return TopicBuilder.name(DEAD_LETTERS).partitions(Topics.PARTITIONS).replicas(1).build();
     }
 
+    @Bean
+    NewTopic fillsTopic() {
+        return TopicBuilder.name(Topics.FILLS).partitions(Topics.PARTITIONS).replicas(1).build();
+    }
+
     /**
      * What happens when processing an event throws:
      *  - TRANSIENT errors (database briefly down, deadlock): retry 3 times, 1 second apart.

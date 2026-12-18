@@ -13,6 +13,9 @@ import org.springframework.kafka.listener.ConsumerSeekAware;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.Map;
 
 /**
@@ -27,6 +30,8 @@ class TradeFeed implements ConsumerSeekAware {
 
     private static final Logger log = LoggerFactory.getLogger(TradeFeed.class);
 
+    private static final ZoneId INDIA = ZoneId.of("Asia/Kolkata");
+
     private final Markets markets;
     private final Duration history;
 
@@ -37,8 +42,12 @@ class TradeFeed implements ConsumerSeekAware {
 
     @Override
     public void onPartitionsAssigned(Map<TopicPartition, Long> assignments, ConsumerSeekCallback callback) {
-        callback.seekToTimestamp(assignments.keySet(), System.currentTimeMillis() - history.toMillis());
-        log.info("replaying the last {} of trades from {}", history, assignments.keySet());
+        // Far enough for the charts AND for today's high, low and volume, which need every trade since midnight.
+        // A bit more than that, to meet yesterday's last price.
+        Instant midnight = LocalDate.now(INDIA).atStartOfDay(INDIA).toInstant();
+        Instant from = midnight.minus(history);
+        callback.seekToTimestamp(assignments.keySet(), from.toEpochMilli());
+        log.info("replaying trades since {} from {}", from, assignments.keySet());
     }
 
     @KafkaListener(topics = Topics.EXECUTIONS, groupId = "market-data-#{T(java.util.UUID).randomUUID()}")
@@ -52,8 +61,8 @@ class TradeFeed implements ConsumerSeekAware {
         }
         if (event instanceof TradeExecuted t) {
             // record.timestamp(), not now(): a replayed trade belongs in the candle of when it HAPPENED
-            markets.find(t.symbol()).ifPresent(m -> m.onTrade(t.sequence(), record.timestamp(), t.pricePaise(),
-                    t.quantity(), t.aggressorSide().name()));
+            markets.findOrCreate(t.symbol()).onTrade(t.sequence(), record.timestamp(), t.pricePaise(), t.quantity(),
+                    t.aggressorSide().name());
         }
     }
 }

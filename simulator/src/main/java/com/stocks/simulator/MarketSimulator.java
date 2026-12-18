@@ -21,7 +21,10 @@ import java.util.concurrent.Future;
 import java.util.concurrent.ThreadLocalRandom;
 
 /**
- * Two bots:
+ * Two bots, on two kinds of markets. House stocks have a price that we make up and that players can push around. Real
+ * ones (see Listings) have a price that comes from outside, and the market maker quotes around it. That is how a real
+ * index fund (ETF) stays close to its index: not by a rule, but because market makers keep trading it back there.
+ *
  *  - bot-maker keeps buy and sell orders around the fair price, so there is always someone to trade with.
  *  - bot-crowd sends small market orders, so that trades happen and candles form.
  */
@@ -39,12 +42,15 @@ class MarketSimulator {
 
     private final Exchange exchange;
     private final SimulatorProperties properties;
+    private final Listings listings;
     private final ExecutorService workers = Executors.newVirtualThreadPerTaskExecutor();
     private volatile Map<String, Market> markets = Map.of();
     private boolean healthy = true;
+    private int ticks;
 
-    MarketSimulator(Exchange exchange, SimulatorProperties properties) {
+    MarketSimulator(Exchange exchange, SimulatorProperties properties, Listings listings) {
         this.exchange = exchange;
+        this.listings = listings;
         this.properties = properties;
     }
 
@@ -59,8 +65,8 @@ class MarketSimulator {
     @Scheduled(fixedRateString = "${simulator.tick-ms}")
     void tick() throws InterruptedException {
         try {
-            if (markets.isEmpty()) {
-                start();
+            if (ticks++ % 10 == 0) { // also notices instruments that were listed in the meantime
+                discover();
             }
             Map<String, Long> inventory = exchange.holdings(MAKER);
             List<Callable<Void>> work = new ArrayList<>();
@@ -84,26 +90,38 @@ class MarketSimulator {
         }
     }
 
-    private void start() {
-        Map<String, Market> found = new LinkedHashMap<>();
-        for (Instrument i : exchange.instruments()) {
+    private void discover() {
+        List<Instrument> instruments = exchange.instruments();
+        listings.sync(instruments);
+        Map<String, Market> all = new LinkedHashMap<>(markets);
+        for (Instrument i : instruments) {
+            Market known = all.get(i.symbol());
+            if (known != null) {
+                known.fair().setBand(i.lower(), i.upper());
+                continue;
+            }
+            Optional<Long> start = i.source() == null
+                    ? Optional.of(properties.startPrices().getOrDefault(i.symbol(), (i.lower() + i.upper()) / 2))
+                    : listings.priceOf(i.symbol()).map(Reference.Now::price);
+            if (start.isEmpty()) continue; // a real market whose price we don't know yet
             for (String bot : List.of(MAKER, CROWD)) {
+                exchange.seed(bot, "INR", SEED_CASH);
                 exchange.seed(bot, i.symbol(), SEED_SHARES);
             }
-            long start = properties.startPrices().getOrDefault(i.symbol(), (i.lower() + i.upper()) / 2);
-            found.put(i.symbol(), new Market(i, new FairPrice(start, i.lower(), i.upper())));
+            all.put(i.symbol(), new Market(i, new FairPrice(start.get(), i.lower(), i.upper(), i.source() != null)));
+            log.info("market open: {}", i.symbol());
         }
-        exchange.seed(MAKER, "INR", SEED_CASH);
-        exchange.seed(CROWD, "INR", SEED_CASH);
-        markets = found;
-        log.info("market open: {}", found.keySet());
+        markets = all;
     }
 
     private void trade(Market m, long inventoryChange) {
         Instrument i = m.instrument();
         ThreadLocalRandom random = ThreadLocalRandom.current();
+        listings.priceOf(i.symbol()).ifPresent(now -> m.fair().setTarget(now.price())); // a real market leads, we follow
         long fair = m.fair().next(inventoryChange, random);
-        long step = Ladder.gridStep(properties.startPrices().getOrDefault(i.symbol(), fair), i.tickSize());
+        long step = i.source() == null
+                ? Ladder.gridStep(properties.startPrices().getOrDefault(i.symbol(), fair), i.tickSize(), 0.001)
+                : Ladder.gridStep((i.lower() + i.upper()) / 2, i.tickSize(), 0.0001); // an index moves in small steps
 
         List<Resting> resting = exchange.resting(MAKER, i.symbol());
         if (resting.stream().anyMatch(Resting::pending)) {

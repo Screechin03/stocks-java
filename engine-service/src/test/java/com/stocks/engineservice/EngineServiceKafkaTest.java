@@ -10,6 +10,8 @@ import com.stocks.contracts.OrderCommand.NewOrder;
 import com.stocks.contracts.OrderType;
 import com.stocks.contracts.Side;
 import com.stocks.contracts.Topics;
+import org.apache.kafka.clients.admin.Admin;
+import org.apache.kafka.clients.admin.RecordsToDelete;
 import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -46,7 +48,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * The real engine-service with a real (embedded, in-JVM) Kafka broker. Proves the Kafka wiring, the transactional
  * publish, poison-message handling, and that a consumer restart rebuilds the books by replay WITHOUT re-publishing.
  */
-@SpringBootTest(properties = "spring.kafka.bootstrap-servers=${spring.embedded.kafka.brokers}")
+@SpringBootTest(properties = {"spring.kafka.bootstrap-servers=${spring.embedded.kafka.brokers}", "engine.snapshot-every=3"})
 @EmbeddedKafka(partitions = Topics.PARTITIONS, brokerProperties = {
         // a single broker can't keep 3 copies of the transaction log
         "transaction.state.log.replication.factor=1",
@@ -56,6 +58,7 @@ class EngineServiceKafkaTest {
     @Autowired EmbeddedKafkaBroker broker;
     @Autowired KafkaListenerEndpointRegistry registry;
     @Autowired BookSnapshots snapshots;
+    @Autowired EngineStateStore states;
 
     private KafkaTemplate<String, String> producer;   // plays the role of order-service
     private Consumer<String, String> consumer;        // plays the role of anyone reading executions
@@ -150,6 +153,42 @@ class EngineServiceKafkaTest {
         assertEquals(events.size(), new HashSet<>(events.stream().map(EngineEvent::eventId).toList()).size(),
                 "replay must not re-publish events that were already published");
         assertEquals(List.of(1L, 2L, 3L), events.stream().map(EngineEvent::sequence).toList());
+    }
+
+    /**
+     * The strongest proof that a restart uses the snapshot: we DELETE the commands it covers. A full replay is now
+     * impossible, yet the book, its time priority and its event numbers all come back.
+     */
+    @Test
+    void restartWorksFromASnapshotEvenWhenTheOldOrdersAreGone() throws Exception {
+        String symbol = "SNAPSHOT-TEST";
+        for (int id = 100; id < 106; id++) {
+            send(new NewOrder(id, symbol, Side.SELL, OrderType.LIMIT, 160_000, 5)); // enough for a snapshot (every 3)
+        }
+        await().atMost(Duration.ofSeconds(15)).untilAsserted(() -> assertEquals(6, eventsFor(symbol).size()));
+        TopicPartition orders = new TopicPartition(Topics.ORDERS, partitionOf(symbol));
+        EngineState snapshot = states.load(orders.partition(), Long.MAX_VALUE).orElseThrow();
+
+        MessageListenerContainer container = registry.getListenerContainer(OrderCommandListener.LISTENER_ID);
+        container.stop();
+        try (Admin admin = Admin.create(Map.of("bootstrap.servers", broker.getBrokersAsString()))) {
+            admin.deleteRecords(Map.of(orders, RecordsToDelete.beforeOffset(snapshot.nextOffset()))).all().get();
+        }
+        container.start();
+
+        await().atMost(Duration.ofSeconds(15)).ignoreExceptions().untilAsserted(() ->
+                assertEquals(30, snapshots.get(symbol).orElseThrow().asks().getFirst().quantity()));
+        send(new NewOrder(106, symbol, Side.BUY, OrderType.LIMIT, 160_000, 5));
+        await().atMost(Duration.ofSeconds(15)).untilAsserted(() -> assertEquals(8, eventsFor(symbol).size()));
+        TradeExecuted trade = (TradeExecuted) eventsFor(symbol).get(6);
+        assertEquals(100, trade.sellOrderId(), "the oldest order still goes first");
+        assertEquals(7, trade.sequence(), "event numbers continue");
+    }
+
+    private int partitionOf(String symbol) {
+        return consumer.assignment().stream().map(TopicPartition::partition)
+                .filter(p -> states.load(p, Long.MAX_VALUE).map(s -> s.sequences().containsKey(symbol)).orElse(false))
+                .findFirst().orElseThrow();
     }
 
     @Test

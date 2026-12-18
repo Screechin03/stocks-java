@@ -35,4 +35,14 @@ class FairPriceTest {
         FairPrice soldOut = new FairPrice(250_000, 200_000, 300_000);
         assertTrue(soldOut.next(-5_000, new Random(3)) > neutral.next(0, new Random(3)) + 2_000);
     }
+
+    @Test
+    void aFollowedPriceSticksToTheRealOneEvenAfterBigOrders() {
+        FairPrice nifty = new FairPrice(2_570_000, 2_000_000, 3_000_000, true);
+        nifty.setTarget(2_580_000);
+        java.util.Random random = new java.util.Random(7);
+        long price = 0;
+        for (int i = 0; i < 200; i++) price = nifty.next(-50_000, random); // players bought 50,000
+        assertEquals(2_580_000, price, 2_580_000 * 0.001);
+    }
 }

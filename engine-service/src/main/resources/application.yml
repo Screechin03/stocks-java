@@ -13,14 +13,21 @@ spring:
       # Must be unique per running instance if you run several engine-service instances.
       transaction-id-prefix: engine-tx-
       acks: all
+      compression-type: lz4         # snapshots are repetitive JSON: they shrink several times
+      properties:
+        max.request.size: 8388608   # default 1 MB; a snapshot of a busy market can be bigger
 
 server:
   port: 8082
   address: 127.0.0.1
 
 engine:
+  # This instance's fixed name in the consumer group. Must be different for every running instance.
+  instance-id: engine-1
   # Consumer threads in this instance. More than the partition count (3) is pointless: extra threads sit idle.
   consumer-threads: 3
+  # A snapshot per this many commands and partition. Smaller = faster restart, more writing. Replaying 5000 takes ~0.1 s.
+  snapshot-every: 5000
 
 management:
   endpoints:

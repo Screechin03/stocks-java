@@ -1,0 +1,10 @@
+# The slot the slider runs in, with a tick cut on both sides at every unit.
+_tick = box(0.2, 0.08, 0.05)
+_left = [(-0.4, -0.17, i - 8) for i in range(17)]
+_right = [(0.4, -0.17, i - 8) for i in range(17)]
+rail = box(1.3, 0.34, 18.2)
+  | bevel(all, 0.12, segs=3)
+  | cut(box(0.34, 0.3, 16.8), at=(0, -0.12, 0))
+  | cut(_tick, at=_left + _right)
+  | smooth(angle=35)
+  | mat("body", color=(0.17, 0.18, 0.17), roughness=0.5, metallic=0.2)

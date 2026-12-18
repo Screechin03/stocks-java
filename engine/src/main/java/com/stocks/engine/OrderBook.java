@@ -35,6 +35,30 @@ public final class OrderBook {
         this.symbol = symbol;
     }
 
+    /** Rebuilds a book from a snapshot. Nothing is matched: these orders were already resting side by side. */
+    public static OrderBook restore(BookState state) {
+        OrderBook book = new OrderBook(state.symbol());
+        book.tradeSequence = state.tradeSequence();
+        state.bids().forEach(o -> book.restore(o, Side.BUY));
+        state.asks().forEach(o -> book.restore(o, Side.SELL));
+        return book;
+    }
+
+    private void restore(BookState.RestingOrder o, Side side) {
+        rest(Order.restored(o.id(), symbol, side, o.price(), o.quantity(), o.remaining()));
+    }
+
+    /** The whole book as plain data, for a snapshot. */
+    public BookState state() {
+        return new BookState(symbol, tradeSequence, inPriorityOrder(bids), inPriorityOrder(asks));
+    }
+
+    private static List<BookState.RestingOrder> inPriorityOrder(TreeMap<Long, ArrayDeque<Order>> sideBook) {
+        return sideBook.values().stream().flatMap(ArrayDeque::stream)
+                .map(o -> new BookState.RestingOrder(o.id(), o.price(), o.quantity(), o.remaining()))
+                .toList();
+    }
+
     /** Matches the incoming order against the opposite side, then rests or expires any remainder. */
     public MatchResult submit(Order incoming) {
         if (!incoming.symbol().equals(symbol)) {

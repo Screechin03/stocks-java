@@ -51,6 +51,16 @@ public final class Order {
         return new Order(id, symbol, side, OrderType.MARKET, 0, quantity);
     }
 
+    /** An order as it was when a snapshot was taken: partly filled already, perhaps. */
+    static Order restored(long id, String symbol, Side side, long price, long quantity, long remaining) {
+        Order order = limit(id, symbol, side, price, quantity); // only limit orders ever rest
+        if (remaining <= 0 || remaining > quantity) {
+            throw new IllegalArgumentException("invalid remaining " + remaining + " for order " + id);
+        }
+        order.remaining = remaining;
+        return order;
+    }
+
     void fill(long qty) {
         if (qty <= 0 || qty > remaining) {
             throw new IllegalArgumentException(

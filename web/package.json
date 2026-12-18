@@ -6,11 +6,12 @@
   "scripts": {
     "dev": "vite --port 5173 --strictPort",
     "build": "tsc --noEmit && vite build",
-    "test": "vitest run"
+    "test": "vitest run",
+    "models": "for m in grip rail level bolt stop; do npx -y -p sculta-3d@0.4.7 sculta eval --strict --scene --out public/models/$m.glb models/$m.sculta || exit 1; done"
   },
   "dependencies": {
-    "@fontsource-variable/bricolage-grotesque": "^5.3.2",
-    "@fontsource-variable/hanken-grotesk": "^5.3.1",
+    "@fontsource-variable/anybody": "^5.3.1",
+    "@fontsource-variable/commissioner": "^5.3.1",
     "@react-three/fiber": "^9.8.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

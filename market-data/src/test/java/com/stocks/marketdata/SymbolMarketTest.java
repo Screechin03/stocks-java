@@ -64,4 +64,27 @@ class SymbolMarketTest {
         market.onBook(List.of(new Level(10, 1)), List.of());
         assertNull(market.takeChanges());
     }
+
+    @Test
+    void dayStatsAddUp() {
+        market.onTrade(1, 1_000, 100, 10, "BUY");
+        market.onTrade(2, 2_000, 130, 10, "SELL");
+        market.onTrade(3, 3_000, 90, 20, "BUY");
+
+        DayStats day = market.snapshot().day();
+        assertEquals(new DayStats(0, 0, 100, 130, 90, 40, 100 * 10 + 130 * 10 + 90 * 20, 30), day);
+    }
+
+    @Test
+    void aNewDayStartsAtMidnightInIndiaAndRemembersTheLastPrice() {
+        long midnight = java.time.Instant.parse("2026-12-18T18:30:00Z").toEpochMilli(); // = 19 December, 00:00 IST
+        market.onTrade(1, midnight - 1, 100, 10, "BUY");
+        market.onTrade(2, midnight, 110, 5, "BUY");
+
+        DayStats day = market.snapshot().day();
+        assertEquals(100, day.previousClose());
+        assertEquals(110, day.open());
+        assertEquals(110, day.low(), "yesterday's prices don't count");
+        assertEquals(5, day.volume());
+    }
 }

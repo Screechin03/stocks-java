@@ -1,5 +1,5 @@
-import '@fontsource-variable/bricolage-grotesque';
-import '@fontsource-variable/hanken-grotesk';
+import '@fontsource-variable/anybody';
+import '@fontsource-variable/commissioner';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';

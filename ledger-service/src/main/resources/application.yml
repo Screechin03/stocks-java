@@ -9,6 +9,9 @@ spring:
       maximum-pool-size: 10   # max concurrent DB connections; each running transaction holds one
   kafka:
     bootstrap-servers: localhost:9092
+    producer:
+      properties:
+        max.block.ms: 5000              # Kafka down? give up after 5 s; FillRelay tries again
     consumer:
       auto-offset-reset: earliest       # first start: settle everything since the beginning of the log
       isolation-level: read_committed   # never settle a trade from an engine transaction that was rolled back

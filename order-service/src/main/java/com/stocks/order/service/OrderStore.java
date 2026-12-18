@@ -40,6 +40,9 @@ public interface OrderStore {
     /** Queues a command for the engine (e.g. a cancel). */
     void appendCommand(OrderCommand command);
 
+    /** 0 if there are no orders yet. */
+    long highestId();
+
     Optional<OrderRecord> findById(long id);
 
     /** The trader's latest orders, newest first. */

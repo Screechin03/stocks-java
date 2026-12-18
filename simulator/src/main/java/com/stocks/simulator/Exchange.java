@@ -24,7 +24,8 @@ import java.util.concurrent.ConcurrentHashMap;
 @Component
 class Exchange {
 
-    record Instrument(String symbol, long lower, long upper, long tickSize) {
+    /** @param source the real index or share it follows, null for the house stocks whose price is made here */
+    record Instrument(String symbol, String name, String source, long lower, long upper, long tickSize) {
     }
 
     private record Token(String accessToken, Instant expiresAt) {
@@ -56,6 +57,13 @@ class Exchange {
     List<Instrument> instruments() {
         return orders.get().uri("/api/instruments").retrieve().body(new ParameterizedTypeReference<>() {
         });
+    }
+
+    /** Adds an instrument or moves its band. PUT: repeating it is harmless. */
+    void list(Instrument i) {
+        orders.put().uri("/api/instruments/{s}", i.symbol()).header("Authorization", bearer("bot-maker"))
+                .body(Map.of("name", i.name(), "source", i.source(), "lower", i.lower(), "upper", i.upper()))
+                .retrieve().toBodilessEntity();
     }
 
     /** The reference makes this safe to repeat on every start: the money arrives once. */

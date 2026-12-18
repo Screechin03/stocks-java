@@ -15,8 +15,8 @@ public class KafkaConfig {
     /**
      * Spring Boot's KafkaAdmin creates these at startup if they don't exist (and leaves them alone if they do).
      * Retention is INFINITE for orders: the log is the source of truth we replay to rebuild the books.
-     * If Kafka deleted old orders, a replay would build the wrong book. (Phase 8 adds snapshots so we can
-     * replay from a recent point instead of from the very beginning.)
+     * Since Phase 8 a restart only needs what came after the last snapshot, so we could delete older orders. We keep
+     * them: they are the audit trail, and the way back if a snapshot format changes.
      */
     @Bean
     NewTopic ordersTopic() {
@@ -28,6 +28,18 @@ public class KafkaConfig {
     @Bean
     NewTopic executionsTopic() {
         return TopicBuilder.name(Topics.EXECUTIONS).partitions(Topics.PARTITIONS).replicas(1).build();
+    }
+
+    /** One record per partition that matters: the newest. Compaction removes the rest in the background. */
+    @Bean
+    NewTopic engineSnapshotsTopic() {
+        return TopicBuilder.name(Topics.ENGINE_SNAPSHOTS).partitions(Topics.PARTITIONS).replicas(1)
+                .compact()
+                .config(TopicConfig.MAX_MESSAGE_BYTES_CONFIG, "8388608")
+                // Only closed segments are compacted, so close them early or a restart reads hundreds of old snapshots.
+                .config(TopicConfig.SEGMENT_BYTES_CONFIG, "16777216")
+                .config(TopicConfig.SEGMENT_MS_CONFIG, "3600000")
+                .build();
     }
 
     /**

@@ -6,7 +6,6 @@ const wholeRupees = new Intl.NumberFormat('en-IN', { style: 'currency', currency
 export const inr = (paise: number) => rupees.format(paise / 100);
 export const inrShort = (paise: number) => wholeRupees.format(paise / 100);
 export const signed = (paise: number, format = inr) => (paise > 0 ? '+' : paise < 0 ? '\u2212' : '') + format(Math.abs(paise));
-export const shares = (n: number) => `${n.toLocaleString('en-IN')} share${n === 1 ? '' : 's'}`;
 
 export const percent = (from: number, to: number) => {
   if (!from) return '0.00%';
@@ -23,34 +22,43 @@ export interface RestingOrder {
   remaining: number;
 }
 
+/** A stop-loss and/or target: becomes a market order when the price gets there. */
+export interface Stop { id: number; side: 'BUY' | 'SELL'; quantity: number; lower: number | null; upper: number | null }
+
 export interface WhatIf {
   /** profit or loss compared to now */
   change: number;
-  /** orders that would trade on the way there */
+  /** orders that would trade on the way there, nearest first */
   crossed: RestingOrder[];
   sharesAfter: number;
 }
 
 /**
  * What happens to your position if the price travels from `last` to `target`?
- * Shares you keep gain or lose the full move. A sell order on the way leaves at ITS price, so it stops gaining there;
- * a buy order on the way joins at its price and takes the rest of the fall with you.
+ * Shares you keep gain or lose the full move. What is sold on the way leaves at the price where it was sold, so it
+ * stops gaining (or losing) there. What is bought on the way joins at its price and travels the rest with you.
  */
-export function whatIf(last: number, target: number, held: number, orders: RestingOrder[]): WhatIf {
-  const crossed = orders.filter((o) =>
-    o.side === 'SELL' ? o.price > last && o.price <= target : o.price < last && o.price >= target,
-  );
+export function whatIf(last: number, target: number, held: number, orders: RestingOrder[], stops: Stop[] = []): WhatIf {
+  const onTheWay = (price: number) => (target > last ? price > last && price <= target : price < last && price >= target);
+  const resting = orders.filter((o) => onTheWay(o.price) && (o.side === 'SELL') === (target > last));
+  const fired = stops.flatMap((s): RestingOrder[] => {
+    const price = target > last ? s.upper : s.lower;
+    return price !== null && onTheWay(price) ? [{ id: -s.id, side: s.side, price, remaining: s.quantity }] : [];
+  });
+  const crossed: RestingOrder[] = [];
   let keep = held;
+  let bought = 0;
   let change = 0;
-  for (const o of crossed) {
-    if (o.side === 'SELL') {
+  for (const o of [...resting, ...fired].sort((a, b) => Math.abs(a.price - last) - Math.abs(b.price - last))) {
+    if (o.side === 'BUY') {
+      bought += o.remaining;
+      change += o.remaining * (target - o.price);
+    } else {
+      if (o.id < 0 && o.remaining > keep) continue; // a stop can't sell shares that are gone
       keep -= o.remaining;
       change += o.remaining * (o.price - last);
-    } else {
-      change += o.remaining * (target - o.price);
     }
+    crossed.push(o);
   }
-  change += keep * (target - last);
-  const bought = crossed.filter((o) => o.side === 'BUY').reduce((sum, o) => sum + o.remaining, 0);
-  return { change, crossed, sharesAfter: keep + bought };
+  return { change: change + keep * (target - last), crossed, sharesAfter: keep + bought };
 }

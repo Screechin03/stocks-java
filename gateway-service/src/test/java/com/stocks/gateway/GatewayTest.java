@@ -30,7 +30,7 @@ class GatewayTest {
 
     @DynamicPropertySource
     static void routes(DynamicPropertyRegistry registry) {
-        for (String r : new String[]{"auth", "orders", "ledger", "market", "simulator"}) {
+        for (String r : new String[]{"auth", "orders", "ledger", "market", "simulator", "history"}) {
             registry.add("routes." + r, () -> "http://localhost:" + UPSTREAM.getAddress().getPort());
         }
     }
@@ -88,8 +88,14 @@ class GatewayTest {
     @Test
     void protectedPathsNeedAValidToken() throws Exception {
         assertEquals(401, get("/api/orders", null).statusCode());
+        assertEquals(401, get("/api/history/trades", null).statusCode());
+        assertEquals(200, get("/api/history/trades", "token-alice").statusCode());
         assertEquals(401, get("/api/me/portfolio", "forged").statusCode());
         assertEquals(401, get("/api/sandbox/TCS", null).statusCode());
+        assertEquals(401, get("/api/listings", null).statusCode());
+        assertEquals(401, get("/api/triggers", null).statusCode());
+        assertEquals(200, get("/api/triggers/7", "token-alice").statusCode());
+        assertEquals(200, get("/api/listings", "token-alice").statusCode());
     }
 
     @Test
@@ -100,7 +106,7 @@ class GatewayTest {
 
     @Test
     void internalLedgerEndpointsHaveNoRouteEvenWithAToken() throws Exception {
-        for (String path : new String[]{"/api/holds", "/api/accounts/alice", "/api/reconciliation"}) {
+        for (String path : new String[]{"/api/holds", "/api/accounts/alice", "/api/instruments/NIFTY50", "/api/reconciliation"}) {
             assertEquals(404, get(path, "token-alice").statusCode(), path);
         }
     }

@@ -11,9 +11,8 @@ server:
   address: 127.0.0.1
 
 market:
-  symbols: RELIANCE,TCS,INFY,HDFCBANK
   engine-url: http://localhost:8082
-  history: 6h                  # how far back to replay trades on startup
+  history: 6h                  # on startup, replay trades from this long before midnight
   frame-interval-ms: 200       # 5 updates per second, however fast the engine trades (conflation)
 
 management:

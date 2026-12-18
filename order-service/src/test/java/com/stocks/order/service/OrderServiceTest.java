@@ -53,6 +53,11 @@ class OrderServiceTest {
         }
     }
 
+    static class NoListings implements ListingStore {
+        @Override public List<com.stocks.order.domain.Instrument> all() { return List.of(); }
+        @Override public boolean save(com.stocks.order.domain.Instrument i) { return false; }
+    }
+
     private static final Instant NOW = Instant.parse("2026-12-11T09:15:00Z");
     private static final Clock CLOCK = Clock.fixed(NOW, ZoneOffset.UTC);
 
@@ -66,8 +71,8 @@ class OrderServiceTest {
         ledger = new FakeLedger();
         ExchangeProperties props = new ExchangeProperties(Map.of(
                 "RELIANCE", new PriceBand(new BigDecimal("2000.00"), new BigDecimal("3000.00")),
-                "TCS", new PriceBand(new BigDecimal("3000.00"), new BigDecimal("4000.00"))), 5, 1_000);
-        service = new OrderService(props, store, ledger, new OrderIdGenerator(CLOCK), CLOCK);
+                "TCS", new PriceBand(new BigDecimal("3000.00"), new BigDecimal("4000.00"))), 5, 1_000, "bot-maker");
+        service = new OrderService(new Instruments(props, new NoListings()), store, ledger, new OrderIdGenerator(CLOCK, store), CLOCK);
     }
 
     private static PlaceOrderCommand limit(Side side, String symbol, String price, long qty) {
@@ -163,10 +168,18 @@ class OrderServiceTest {
     }
 
     @Test
-    void idsKeepIncreasingAcrossRestarts() {
-        long beforeRestart = new OrderIdGenerator(CLOCK).next();
-        long afterRestart = new OrderIdGenerator(Clock.offset(CLOCK, java.time.Duration.ofSeconds(1))).next();
-        assertTrue(afterRestart > beforeRestart);
+    void idsAreTimestampsThatNeverRepeat() {
+        OrderIdGenerator ids = new OrderIdGenerator(CLOCK, store);
+        long micros = NOW.toEpochMilli() * 1_000;
+        assertEquals(micros, ids.next());
+        assertEquals(micros + 1, ids.next(), "same microsecond: one more");
+    }
+
+    @Test
+    void idsKeepIncreasingWhenTheClockWasSetBackBeforeARestart() {
+        long before = service.place("alice", limit(Side.BUY, "RELIANCE", "2500", 1)).id();
+        Clock wrong = Clock.offset(CLOCK, java.time.Duration.ofDays(-1));
+        assertTrue(new OrderIdGenerator(wrong, store).next() > before);
     }
 
     @Test

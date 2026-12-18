@@ -14,13 +14,15 @@ import com.stocks.engine.Order;
 import com.stocks.engine.OrderType;
 import com.stocks.engine.Side;
 import com.stocks.engine.Trade;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 
 /**
  * All the engine state for ONE Kafka partition, plus the translation between wire messages and the engine.
@@ -33,15 +35,34 @@ import java.util.Set;
  */
 public final class PartitionEngine {
 
-    private final MatchingEngine engine = new MatchingEngine();
-    private final Map<String, Long> lastSequence = new HashMap<>();
+    private static final Logger log = LoggerFactory.getLogger(PartitionEngine.class);
+
+    private final MatchingEngine engine;
+    private final Map<String, Long> lastSequence;
     /**
-     * Every order ID this partition has ever accepted. Phase 4's outbox delivers at-least-once, so the same
-     * NewOrder can arrive twice. Processing it again after the first one FILLED would trade it a second time,
-     * with no funds held for it. So: seen before → ignore, publish nothing.
-     * Rebuilt deterministically on replay, like everything else here. Grows forever until Phase 8 snapshots.
+     * Phase 4's outbox delivers at-least-once, so the same NewOrder can arrive twice. Processing it again after the
+     * first one FILLED would trade it a second time, with no funds held for it. So: seen before → ignore.
      */
-    private final Set<Long> seenOrderIds = new HashSet<>();
+    private final SeenOrders seen;
+
+    public PartitionEngine() {
+        this.engine = new MatchingEngine();
+        this.lastSequence = new HashMap<>();
+        this.seen = new SeenOrders();
+    }
+
+    /** Continues from a snapshot. */
+    public PartitionEngine(EngineState state) {
+        this.engine = MatchingEngine.restore(state.books());
+        this.lastSequence = new HashMap<>(state.sequences());
+        this.seen = new SeenOrders(state.recentOrderIds(), state.newestOrderId());
+    }
+
+    /** @param nextOffset the offset of the first command this engine has not handled yet */
+    public EngineState state(long nextOffset) {
+        return new EngineState(EngineState.FORMAT, nextOffset, new TreeMap<>(lastSequence), seen.newest(),
+                seen.recent(), engine.state());
+    }
 
     public List<EngineEvent> handle(OrderCommand command) {
         return switch (command) {
@@ -51,8 +72,16 @@ public final class PartitionEngine {
     }
 
     private List<EngineEvent> onNewOrder(NewOrder n) {
-        if (!seenOrderIds.add(n.orderId())) {
-            return List.of(); // duplicate delivery: already handled
+        switch (seen.check(n.orderId())) {
+            case NEW -> { }
+            case DUPLICATE -> {
+                return List.of(); // already handled
+            }
+            case TOO_OLD -> {
+                // Should be a very late duplicate. Anything else means order IDs went backwards.
+                log.warn("ignoring order {} for {}: more than a minute older than the newest one", n.orderId(), n.symbol());
+                return List.of();
+            }
         }
         Order order;
         try {

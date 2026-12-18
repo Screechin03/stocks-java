@@ -27,6 +27,14 @@ public final class MessageCodec {
         return JSON.writerFor(EngineEvent.class).writeValueAsString(event);
     }
 
+    public static String encode(FillRecorded fill) {
+        return JSON.writeValueAsString(fill);
+    }
+
+    public static FillRecorded decodeFill(String json) {
+        return JSON.readValue(json, FillRecorded.class);
+    }
+
     public static OrderCommand decodeCommand(String json) {
         return JSON.readValue(json, OrderCommand.class);
     }

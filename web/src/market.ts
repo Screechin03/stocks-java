@@ -2,17 +2,30 @@ import { useSyncExternalStore } from 'react';
 
 export interface Candle { time: number; open: number; high: number; low: number; close: number; volume: number }
 export interface Level { price: number; quantity: number }
-export interface Quote { symbol: string; open: number; last: number; candle: Candle | null; bids: Level[]; asks: Level[] }
-export interface MarketState { online: boolean; quotes: Record<string, Quote>; candles: Record<string, Candle[]> }
+/** Since midnight in India. turnover / volume = the average price everybody paid (VWAP). bought = shares a buyer was in a hurry for. */
+export interface DayStats { previousClose: number; open: number; high: number; low: number; volume: number; turnover: number; bought: number }
+export interface Print { price: number; quantity: number; aggressor: 'BUY' | 'SELL' }
+/** A trade as it arrived here. */
+export interface TapeLine extends Print { id: number; at: number }
+export interface Quote { symbol: string; day: DayStats | null; last: number; candle: Candle | null; bids: Level[]; asks: Level[]; trades: Print[] }
+export interface MarketState {
+  online: boolean; quotes: Record<string, Quote>; candles: Record<string, Candle[]>;
+  tape: Record<string, TapeLine[]>;
+  /** closing prices of the last half hour, for the small charts */
+  trails: Record<string, number[]>;
+}
 
 const HISTORY = 1000; // 5-second candles, ~80 minutes
+const TAPE = 30;
+const TRAIL = 30;     // minutes
 
 /**
  * Live market data, kept outside React: the 3D scene reads it every frame, components subscribe to changes.
  * The stream only sends the latest state, so after a disconnect we simply reconnect and carry on.
  */
 class Market {
-  state: MarketState = { online: false, quotes: {}, candles: {} };
+  state: MarketState = { online: false, quotes: {}, candles: {}, tape: {}, trails: {} };
+  private printed = 0;
   private listeners = new Set<() => void>();
   private socket: WebSocket | null = null;
   private retry = 500;
@@ -30,9 +43,17 @@ class Market {
 
   async loadHistory(symbol: string) {
     const response = await fetch(`/api/market/${symbol}/candles?seconds=5&limit=${HISTORY}`).catch(() => null);
+    if (!response || (!response.ok && response.status !== 404)) return;
+    // 404 = it has never traded. An empty list, so that its first trades from the stream have somewhere to go.
+    const candles = response.ok ? ((await response.json()) as Candle[]) : this.state.candles[symbol] ?? [];
+    this.set({ candles: { ...this.state.candles, [symbol]: candles } });
+  }
+
+  async loadTrail(symbol: string) {
+    const response = await fetch(`/api/market/${symbol}/candles?seconds=60&limit=${TRAIL}`).catch(() => null);
     if (!response?.ok) return;
     const candles = (await response.json()) as Candle[];
-    this.set({ candles: { ...this.state.candles, [symbol]: candles } });
+    this.set({ trails: { ...this.state.trails, [symbol]: candles.map((c) => c.close) } });
   }
 
   private connect() {
@@ -63,15 +84,20 @@ class Market {
   private apply(changes: Quote[]) {
     const quotes = { ...this.state.quotes };
     const candles = { ...this.state.candles };
+    const tape = { ...this.state.tape };
     for (const q of changes) {
       quotes[q.symbol] = q;
+      if (q.trades.length) {
+        const fresh = q.trades.map((t) => ({ ...t, id: ++this.printed, at: Date.now() })).reverse();
+        tape[q.symbol] = [...fresh, ...(tape[q.symbol] ?? [])].slice(0, TAPE);
+      }
       const list = candles[q.symbol];
       if (!list || !q.candle) continue;
       const last = list.at(-1);
       if (!last || q.candle.time > last.time) candles[q.symbol] = [...list.slice(-HISTORY), q.candle];
       else if (q.candle.time === last.time) candles[q.symbol] = [...list.slice(0, -1), q.candle];
     }
-    this.set({ quotes, candles });
+    this.set({ quotes, candles, tape });
   }
 
   private set(change: Partial<MarketState>) {
@@ -97,4 +123,17 @@ export function aggregate(candles: Candle[], seconds: number): Candle[] {
     } else out.push({ ...c, time });
   }
   return out;
+}
+
+/** What the day's change is measured against: yesterday's last price, or the first one of today if there is no yesterday. */
+export const base = (quote: Quote | undefined, realPreviousClose?: number) =>
+  realPreviousClose || quote?.day?.previousClose || quote?.day?.open || 0;
+
+/** The average closing price of each bar and the ones before it, `length` in total. null where there are too few. */
+export function movingAverage(candles: Candle[], length: number): (number | null)[] {
+  let sum = 0;
+  return candles.map((c, i) => {
+    sum += c.close - (i >= length ? candles[i - length].close : 0);
+    return i >= length - 1 ? sum / length : null;
+  });
 }

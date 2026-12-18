@@ -28,9 +28,9 @@ final class Ladder {
     private Ladder() {
     }
 
-    /** Prices sit on a fixed grid (~0.1% apart), so when the fair price moves a little, most quotes stay valid. */
-    static long gridStep(long price, long tickSize) {
-        return Math.max(1, Math.round(price * 0.001 / tickSize)) * tickSize;
+    /** Prices sit on a fixed grid, {@code apart} (0.001 = 0.1%) from each other: a small move leaves most quotes valid. */
+    static long gridStep(long price, long tickSize, double apart) {
+        return Math.max(1, Math.round(price * apart / tickSize)) * tickSize;
     }
 
     static List<Quote> around(long fair, long step, long lower, long upper) {
