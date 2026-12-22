@@ -86,6 +86,11 @@ export interface OptionPosition {
 export interface MyOptions { positions: OptionPosition[]; deals: Deal[] }
 /** values[t][p]: one unit at prices[p] at times[t]. The last time is the end. */
 export interface Scenarios { contract: string; spotPaise: number; prices: number[]; times: string[]; values: number[][] }
+/** How one of our own markets behaves. 1 = as it was made; trend in percent per minute. */
+export interface Dials { volatility: number; trendPerMinute: number; liquidity: number; spread: number; activity: number }
+export interface MarketSettings { symbol: string; target: number; follows: boolean; dials: Dials }
+/** rate per year (0.065 = 6.5%), fear as a multiple of the usual volatility */
+export interface Economy { rate: number; fear: number }
 export interface Session { accessToken: string; username: string; expiresAt: string }
 
 export const isActive = (o: Order) => o.status === 'PENDING_NEW' || o.status === 'OPEN' || o.status === 'PARTIALLY_FILLED';
@@ -157,8 +162,8 @@ export const api = {
   listings: () => call<Listing[]>('GET', '/api/listings'),
   follow: (link: string) => call<Listing>('POST', '/api/listings', { link }),
   /** One page, newest first. `before` is the `next` of the previous page. */
-  history: (symbol?: string, before?: string | null) =>
-    call<{ trades: Trade[]; next: string | null }>('GET', `/api/history/trades?${new URLSearchParams({ ...(symbol ? { symbol } : {}), ...(before ? { before } : {}) })}`),
+  history: (symbol?: string, before?: string | null, limit = 20) =>
+    call<{ trades: Trade[]; next: string | null }>('GET', `/api/history/trades?${new URLSearchParams({ ...(symbol ? { symbol } : {}), ...(before ? { before } : {}), limit: `${limit}` })}`),
   speed: () => call<SpeedReport>('GET', '/api/speed'),
   backtest: (q: { symbol: string; period: Period; rule: Rule; budgetPaise: number }) => call<Backtest>('POST', '/api/backtests', q),
   landscape: (q: { symbol: string; period: Period; rule: Rule['type']; budgetPaise: number }) => call<Landscape>('POST', '/api/backtests/landscape', q),
@@ -177,4 +182,9 @@ export const api = {
   /** Safe to send again with the same requestId: the answer is the same deal. */
   deal: (d: { requestId: string; contract: string; side: 'BUY' | 'SELL'; quantity: number; seenPaise: number }) => call<Deal>('POST', '/api/options/deals', d),
   push: (symbol: string, price: number) => call<{ price: number }>('POST', `/api/sandbox/${symbol}`, { price }),
+  dials: (symbol: string) => call<MarketSettings>('GET', `/api/sandbox/${symbol}/dials`),
+  setDials: (symbol: string, d: Dials) => call<MarketSettings>('PUT', `/api/sandbox/${symbol}/dials`, d),
+  shock: (symbol: string, percent: number) => call<MarketSettings>('POST', `/api/sandbox/${symbol}/shock`, { percent }),
+  economy: () => call<Economy>('GET', '/api/options/economy'),
+  setEconomy: (e: Economy) => call<Economy>('PUT', '/api/options/economy', e),
 };

@@ -323,6 +323,11 @@ export function Desk({ header }: { header: ReactNode }) {
             <div className="switch" role="group" aria-label={`Push ${symbol} without dragging`}>
               <button onClick={() => nudge(-0.01)}>Push {'\u2212'}1%</button>
               <button onClick={() => nudge(0.01)}>Push +1%</button>
+              <button onClick={() => {
+                sessionStorage.setItem('analytics.view', 'lab');
+                sessionStorage.setItem('lab.symbol', symbol);
+                location.hash = 'analytics';
+              }}>Market dials</button>
             </div>
           )}
           <p className="key"><i className="up" /> price rose <i className="down" /> price fell <i className="yours" /> yours</p>

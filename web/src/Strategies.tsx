@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from 'react';
 import { api, type Backtest, type Instrument, type Landscape as Terrain, type LiveStrategy, type Period } from './api';
+import { Export } from './charts';
 import { CourseChart } from './CourseChart';
+import { iso, rupees } from './csv';
 import { market, useMarket } from './market';
 import { useLatest } from './latest';
 import { inr, inrShort, signed } from './money';
+import { beta, drawdown, returns, sharpe, sortino, stdev, sum } from './quant';
 import { allowed, describe, PERIODS, ruleAt, RULES, type Kind, type Spot } from './rules';
 import { Landscape } from './stage/Landscape';
 
@@ -167,12 +170,17 @@ function Outcome({ test, budget, period, error, busy }: { test: Backtest; budget
   const fadedAway = before.gain > before.heldGain && after.gain < after.heldGain;
   return (
     <section className="outcome" aria-busy={busy}>
-      <h2>{inrShort(budget)} became {inrShort(end)}</h2>
-      <p>
-        Just holding made it {inrShort(course.held[course.held.length - 1])}.{' '}
-        {done.length ? `${won} of ${done.length} round trips made money, and costs took ${inrShort(test.costsPaise)}. ` : 'The rule never bought and sold. '}
-        At the worst moment {(test.worst * 100).toFixed(0)}% was gone.
-      </p>
+      <div className="summary">
+        <div>
+          <h2>{inrShort(budget)} became {inrShort(end)}</h2>
+          <p>
+            Just holding made it {inrShort(course.held[course.held.length - 1])}.{' '}
+            {done.length ? `${won} of ${done.length} round trips made money, and costs took ${inrShort(test.costsPaise)}. ` : 'The rule never bought and sold. '}
+            At the worst moment {(test.worst * 100).toFixed(0)}% was gone.
+          </p>
+        </div>
+      </div>
+      <RiskReport test={test} />
       {error && <p className="error" role="alert">{error}</p>}
       <CourseChart course={course} rounds={rounds} daily={period === 'FIVE_YEARS'} split={after.from} />
 
@@ -213,6 +221,58 @@ function Outcome({ test, budget, period, error, busy }: { test: Backtest; budget
         </div>
       </div>
     </section>
+  );
+}
+
+/** The numbers a fund manager would ask for, for the rule and for just holding, from the same days. */
+function RiskReport({ test }: { test: Backtest }) {
+  const { course, rounds } = test;
+  const span = course.time[course.time.length - 1] - course.time[0];
+  const years = span / (365.25 * 86400);
+  const perYear = (course.time.length - 1) / years;
+  const rows = [course.worth, course.held].map((values) => {
+    const r = returns(values);
+    const dd = drawdown(values).max;
+    const cagr = (values[values.length - 1] / values[0]) ** (1 / years) - 1;
+    return { cagr, vol: stdev(r) * Math.sqrt(perYear), sharpe: sharpe(r, perYear, 0.065), sortino: sortino(r, perYear), dd, calmar: dd ? cagr / dd : NaN, r };
+  });
+  const done = rounds.filter((r) => r.gain !== null);
+  const wins = sum(done.filter((r) => r.gain! > 0).map((r) => r.gain!));
+  const losses = -sum(done.filter((r) => r.gain! < 0).map((r) => r.gain!));
+  const invested = sum(rounds.map((r) => (r.soldAt ?? course.time[course.time.length - 1]) - r.boughtAt)) / span;
+  const plain = (f: number) => `${(f * 100).toFixed(1)}%`;
+  const n = (v: number, d = 2) => (Number.isFinite(v) ? `${v < 0 ? '\u2212' : ''}${Math.abs(v).toFixed(d)}` : 'none');
+  const lines: [string, string, string, string][] = [
+    ['Growth per year', pct(rows[0].cagr), pct(rows[1].cagr), 'Compound annual growth rate'],
+    ['Volatility per year', plain(rows[0].vol), plain(rows[1].vol), 'How much it swings'],
+    ['Sharpe ratio', n(rows[0].sharpe), n(rows[1].sharpe), 'Return above 6.5% cash, per unit of risk'],
+    ['Sortino ratio', n(rows[0].sortino), n(rows[1].sortino), 'The same, counting only falls'],
+    ['Deepest fall', pct(-rows[0].dd), pct(-rows[1].dd), 'From a high to the low after it'],
+    ['Calmar ratio', n(rows[0].calmar), n(rows[1].calmar), 'Growth per year over the deepest fall'],
+    ['Time invested', plain(invested), plain(1), 'Out of the market, money earns nothing here'],
+    ['Beta to holding', n(beta(rows[0].r, rows[1].r)), '1.00', 'How much of the market it still carries'],
+    ['Profit factor', n(losses ? wins / losses : NaN), '', 'Winning trips over losing ones'],
+  ];
+  return (
+    <div className="report">
+      <h3>Risk report</h3>
+      <div className="scroll">
+        <table>
+          <thead><tr><th />{lines.map(([name, , , means]) => <th key={name} scope="col" title={means}>{name}</th>)}</tr></thead>
+          <tbody>
+            <tr><th scope="row">Your rule</th>{lines.map(([name, a]) => <td key={name}>{a}</td>)}</tr>
+            <tr><th scope="row">Just holding</th>{lines.map(([name, , b]) => <td key={name}>{b}</td>)}</tr>
+          </tbody>
+        </table>
+      </div>
+      <div className="actions">
+        <Export name="backtest-report" what="report" rows={() => [['measure', 'rule', 'holding', 'meaning'], ...lines]} />
+        <Export name="backtest-days" what="days" rows={() => [['time', 'price_rupees', 'rule_rupees', 'holding_rupees'],
+          ...course.time.map((t, i) => [iso(t * 1000), rupees(course.price[i]), rupees(course.worth[i]), rupees(course.held[i])])]} />
+        <Export name="backtest-trades" what="trades" rows={() => [['bought', 'shares', 'buy_rupees', 'sold', 'sell_rupees', 'gain_rupees'],
+          ...rounds.map((r) => [iso(r.boughtAt * 1000), r.shares, rupees(r.buyPrice), r.soldAt === null ? '' : iso(r.soldAt * 1000), rupees(r.sellPrice), rupees(r.gain)])]} />
+      </div>
+    </div>
   );
 }
 

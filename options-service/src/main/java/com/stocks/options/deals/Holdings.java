@@ -4,6 +4,7 @@ import com.stocks.options.deals.Deal.Side;
 import com.stocks.options.deals.DealStore.Settlement;
 import com.stocks.options.market.Contract;
 import com.stocks.options.market.Dealer;
+import com.stocks.options.market.Economy;
 import com.stocks.options.market.Spot;
 import org.springframework.stereotype.Service;
 
@@ -43,7 +44,10 @@ public class Holdings {
     private final Spot spot;
     private final Clock clock;
 
-    public Holdings(DealStore store, Spot spot, Clock clock) {
+    private final Economy economy;
+
+    public Holdings(DealStore store, Spot spot, Clock clock, Economy economy) {
+        this.economy = economy;
         this.store = store;
         this.spot = spot;
         this.clock = clock;
@@ -82,7 +86,7 @@ public class Holdings {
                 return;
             }
             OptionalLong underlying = spot.last(c.underlying());
-            Long value = underlying.isEmpty() ? null : h[0] * Dealer.quote(c, underlying.getAsLong(), now).bid();
+            Long value = underlying.isEmpty() ? null : h[0] * Dealer.quote(c, underlying.getAsLong(), now, economy.now()).bid();
             State state = now.isBefore(c.expiry().minus(Desk.CLOSES_BEFORE)) ? State.OPEN : State.CLOSED;
             positions.add(new Position(name, h[0], h[1], c.expiry(), state, value, null));
         });

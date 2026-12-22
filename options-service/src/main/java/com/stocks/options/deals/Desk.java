@@ -4,6 +4,7 @@ import com.stocks.options.deals.Deal.Side;
 import com.stocks.options.deals.Deal.Status;
 import com.stocks.options.market.Contract;
 import com.stocks.options.market.Dealer;
+import com.stocks.options.market.Economy;
 import com.stocks.options.market.Dealer.Quote;
 import com.stocks.options.market.Spot;
 import com.stocks.options.market.Underlyings;
@@ -71,7 +72,10 @@ public class Desk {
     private final Underlyings underlyings;
     private final Clock clock;
 
-    public Desk(DealStore store, Ledger ledger, Spot spot, Underlyings underlyings, Clock clock) {
+    private final Economy economy;
+
+    public Desk(DealStore store, Ledger ledger, Spot spot, Underlyings underlyings, Clock clock, Economy economy) {
+        this.economy = economy;
         this.store = store;
         this.ledger = ledger;
         this.spot = spot;
@@ -94,7 +98,7 @@ public class Desk {
 
     public Quote quote(Contract c) {
         long price = spot.last(c.underlying()).orElseThrow(() -> new NoPrice(c.underlying()));
-        return Dealer.quote(c, price, clock.instant());
+        return Dealer.quote(c, price, clock.instant(), economy.now());
     }
 
     public Deal trade(String trader, Request r) {
@@ -111,7 +115,7 @@ public class Desk {
             throw new Bad("between 1 and " + MOST + " at a time");
         }
         long underlying = spot.last(c.underlying()).orElseThrow(() -> new NoPrice(c.underlying()));
-        Quote q = Dealer.quote(c, underlying, now);
+        Quote q = Dealer.quote(c, underlying, now, economy.now());
         long price = r.side() == Side.BUY ? q.ask() : q.bid();
         if (r.side() == Side.SELL && price == 0) {
             throw new Bad("the dealer pays nothing for it now. Keep it: it may still be worth something at expiry");

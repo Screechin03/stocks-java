@@ -24,6 +24,7 @@ final class FairPrice {
     private double noise;
     private double skew;
     private long target;
+    private Dials dials = Dials.NORMAL;
 
     FairPrice(long start, long lower, long upper) {
         this(start, lower, upper, false);
@@ -57,6 +58,30 @@ final class FairPrice {
         return target;
     }
 
+    synchronized Dials dials() {
+        return dials;
+    }
+
+    synchronized void setDials(Dials dials) {
+        this.dials = dials;
+    }
+
+    /** A trend: the target moves by this fraction, a little every tick. */
+    synchronized void drift(double fraction) {
+        target = clamp(Math.round(target * (1 + fraction)));
+    }
+
+    /**
+     * News: the price jumps at once instead of gliding there. Orders resting between the old and the new price are
+     * swept up by the first trades, the way a real market gaps after a surprise.
+     */
+    synchronized long jump(double fraction) {
+        target = clamp(Math.round(target * (1 + fraction)));
+        anchor = target;
+        noise = 0;
+        return target;
+    }
+
     synchronized long target() {
         return target;
     }
@@ -71,7 +96,7 @@ final class FairPrice {
     synchronized long next(long inventoryChange, RandomGenerator random) {
         double maxMove = anchor * MAX_STEP;
         anchor += Math.max(-maxMove, Math.min(maxMove, target - anchor));
-        noise = 0.97 * noise + noiseSize * random.nextGaussian();
+        noise = 0.97 * noise + noiseSize * dials.volatility() * random.nextGaussian();
         skew = Math.max(-maxSkew, Math.min(maxSkew, -inventoryChange / SHARES_PER_PERCENT / 100));
         return clamp(Math.round(anchor * (1 + noise + skew)));
     }

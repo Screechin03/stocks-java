@@ -6,6 +6,7 @@ import com.stocks.simulator.Ladder.Resting;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -48,7 +49,10 @@ class MarketSimulator {
     private boolean healthy = true;
     private int ticks;
 
-    MarketSimulator(Exchange exchange, SimulatorProperties properties, Listings listings) {
+    private final double tickMinutes;
+
+    MarketSimulator(Exchange exchange, SimulatorProperties properties, Listings listings, @Value("${simulator.tick-ms}") long tickMs) {
+        this.tickMinutes = tickMs / 60_000.0;
         this.exchange = exchange;
         this.listings = listings;
         this.properties = properties;
@@ -118,23 +122,27 @@ class MarketSimulator {
         Instrument i = m.instrument();
         ThreadLocalRandom random = ThreadLocalRandom.current();
         listings.priceOf(i.symbol()).ifPresent(now -> m.fair().setTarget(now.price())); // a real market leads, we follow
+        Dials dials = m.fair().dials();
+        if (dials.trendPerMinute() != 0) m.fair().drift(dials.trendPerMinute() / 100 * tickMinutes);
         long fair = m.fair().next(inventoryChange, random);
         long step = i.source() == null
-                ? Ladder.gridStep(properties.startPrices().getOrDefault(i.symbol(), fair), i.tickSize(), 0.001)
+                ? Ladder.gridStep(properties.startPrices().getOrDefault(i.symbol(), fair), i.tickSize(), 0.001 * dials.spread())
                 : Ladder.gridStep((i.lower() + i.upper()) / 2, i.tickSize(), 0.0001); // an index moves in small steps
 
         List<Resting> resting = exchange.resting(MAKER, i.symbol());
         if (resting.stream().anyMatch(Resting::pending)) {
             return; // BACK-PRESSURE: the exchange is still busy with our last batch. Sending more only makes it slower.
         }
-        Plan plan = Ladder.plan(Ladder.around(fair, step, i.lower(), i.upper()), resting);
+        Plan plan = Ladder.plan(Ladder.around(fair, step, i.lower(), i.upper(), dials.liquidity()), resting);
         // Cancels FIRST. Same symbol = same Kafka partition = the engine sees them in this order, so the new bids
         // can't trade with our own old asks.
         plan.cancel().forEach(id -> exchange.cancel(MAKER, id));
         plan.place().forEach(q -> exchange.placeLimit(MAKER, i.symbol(), q));
 
         int push = m.fair().direction();
-        if (push != 0 || random.nextInt(100) < 60) {
+        double expected = (push != 0 ? 1 : 0.6) * dials.activity(); // crowd orders this tick, on average
+        int orders = (int) expected + (random.nextDouble() < expected % 1 ? 1 : 0);
+        for (int n = 0; n < orders; n++) {
             boolean buy = random.nextInt(100) < 50 + 35 * push; // while being pushed, most of the crowd follows
             exchange.placeMarket(CROWD, i.symbol(), buy ? "BUY" : "SELL", random.nextInt(1, 16));
         }

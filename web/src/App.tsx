@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { onExpired, session, type Session } from './api';
+import { Analytics } from './Analytics';
 import { Desk } from './Desk';
 import { Header, usePage } from './Header';
 import { Login } from './Login';
 import { Options } from './Options';
 import { Rewind } from './Rewind';
-import { Speed } from './Speed';
 import { Strategies } from './Strategies';
 
 export function App() {
@@ -41,7 +41,7 @@ export function App() {
       {page === 'options' && <Options />}
       {page === 'strategies' && <Strategies />}
       {page === 'rewind' && <Rewind />}
-      {page === 'speed' && <Speed />}
+      {page === 'analytics' && <Analytics />}
     </div>
   );
 }

@@ -331,6 +331,28 @@ class LedgerServiceTest {
         assertTrue(reconciliation.run().ok());
     }
 
+    /** A posting that has no other side must be found, also once the check has moved past its entry. Undone afterwards. */
+    @Test
+    void anUnbalancedEntryIsFoundAndRemembered() {
+        ledger.deposit(alice, "INR", 1_000, "u-" + run);
+        long account = jdbc.sql("SELECT id FROM accounts WHERE owner = ? AND asset = 'INR' AND kind = 'AVAILABLE'").param(alice)
+                .query(Long.class).single();
+        try {
+            tx.executeWithoutResult(status -> {
+                long entry = jdbc.sql("INSERT INTO journal_entries (reference, entry_type, created_at) VALUES (?, 'DEPOSIT', NOW(6) - INTERVAL 2 MINUTE)")
+                        .param("broken-" + run).update() > 0
+                        ? jdbc.sql("SELECT LAST_INSERT_ID()").query(Long.class).single() : 0;
+                jdbc.sql("INSERT INTO postings (entry_id, account_id, amount) VALUES (?, ?, 1)").param(entry).param(account).update();
+
+                assertEquals(1L, reconciliation.run().violations().get("unbalancedEntries"), "found");
+                assertEquals(1L, reconciliation.run().violations().get("unbalancedEntries"), "remembered, not checked again");
+                status.setRollbackOnly();
+            });
+        } finally {
+            reconciliation.forget(); // it remembers an entry that the rollback took away again
+        }
+    }
+
     @Test
     void aBatchIsAllOrNothing() {
         ledger.deposit(alice, "RELIANCE", 10, "d1-" + run);

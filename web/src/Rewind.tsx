@@ -1,3 +1,5 @@
+import { Export } from './charts';
+import { rupees } from './csv';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { api, type BookFrame, type Film, type Instrument, type PastBalance, type PastStep } from './api';
 import { useLatest } from './latest';
@@ -146,6 +148,8 @@ export function Rewind() {
         <h3>Orders around this moment</h3>
         <p className="empty">Everything on this page is worked out from this list. No picture of the past was ever stored.</p>
         {near.error && <p className="error" role="alert">{near.error}</p>}
+        {steps.length > 0 && <Export name={`rewind-${symbol}`} what="these orders" rows={() => [['time', 'order', 'side', 'price_rupees', 'quantity', 'result', 'filled_at_rupees', 'best_bid', 'best_ask'],
+          ...steps.map((s) => [s.at, s.orderId, s.side ?? 'CANCEL', rupees(s.price), s.quantity, s.result, s.deals.map((d) => `${d.quantity}@${(d.price / 100).toFixed(2)}`).join(' '), rupees(s.after.bid), rupees(s.after.ask)])]} />}
         {steps.length ? <Orders steps={steps} current={current} mine={mine} onChoose={choose} />
           : !near.error && <p className="empty">{playing ? 'Stop the film to see them.' : near.busy ? 'Looking them up' : 'There were none for a while.'}</p>}
       </section>

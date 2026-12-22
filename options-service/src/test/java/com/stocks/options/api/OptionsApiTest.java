@@ -28,6 +28,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.hamcrest.Matchers.hasSize;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.mockito.ArgumentMatchers.startsWith;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -109,6 +110,24 @@ class OptionsApiTest {
         var m = target.getClass().getDeclaredMethod(method);
         m.setAccessible(true);
         m.invoke(target);
+    }
+
+    /** A nervous market and a higher rate both make a call dearer. Shared by everyone, so it is put back afterwards. */
+    @Test
+    void theEconomyChangesEveryPrice() throws Exception {
+        long calm = Long.parseLong(mvc.perform(get("/api/options/board").with(jwt())).andReturn().getResponse().getContentAsString()
+                .replaceAll("(?s).*?\"calls\":\\[\\[.*?\"mid\":(\\d+).*", "$1"));
+        try {
+            mvc.perform(put("/api/options/economy").with(jwt()).contentType(MediaType.APPLICATION_JSON).content("{\"rate\":0.12,\"fear\":2}"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.fear").value(2.0));
+            mvc.perform(get("/api/options/board").with(jwt()))
+                    .andExpect(jsonPath("$.rate").value(0.12))
+                    .andExpect(jsonPath("$.calls[0][0].mid").value(org.hamcrest.Matchers.greaterThan((int) calm)));
+            mvc.perform(put("/api/options/economy").with(jwt()).contentType(MediaType.APPLICATION_JSON).content("{\"rate\":0.5,\"fear\":1}"))
+                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.detail").value("The rate must be between 0% and 20%."));
+        } finally {
+            mvc.perform(put("/api/options/economy").with(jwt()).contentType(MediaType.APPLICATION_JSON).content("{\"rate\":0.065,\"fear\":1}"));
+        }
     }
 
     @Test

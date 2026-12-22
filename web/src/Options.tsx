@@ -6,6 +6,9 @@ import {
   locate, optionWords, parseContract, priceFor, saysWords, sensitivities, settle, levelWords, timeLeft, whenShort, whenWords,
   type OptionKind,
 } from './contracts';
+import { Export } from './charts';
+import { rupees } from './csv';
+import { OptionStudy } from './OptionStudy';
 import { Landscape, type Place } from './stage/Landscape';
 
 type View = 'prices' | 'whatif';
@@ -198,6 +201,8 @@ export function Options() {
         </form>
       </aside>
 
+      {board && <OptionStudy board={board} contract={name} expiry={at?.y ?? 0} units={valid ? count : 1} now={now} />}
+
       <Holdings mine={mine} error={mineError} now={now} onSell={sellFromList} onShow={(c) => { const k = parseContract(c)!.kind; setKind(k); setChosen(c); setView('prices'); }} />
     </main>
   );
@@ -251,6 +256,8 @@ function Holdings({ mine, error, now, onSell, onShow }: {
       </div>
       <div>
         <h3>Your last deals</h3>
+        {mine && mine.deals.length > 0 && <Export name="option-deals" what="all deals" rows={() => [['time', 'contract', 'side', 'quantity', 'price_rupees', 'status', 'reason'],
+          ...mine.deals.map((d) => [d.createdAt, d.contract, d.side, d.quantity, rupees(d.pricePaise), d.status, d.reason ?? ''])]} />}
         {!mine ? null : mine.deals.length === 0 ? <p className="empty">Nothing yet.</p> : (
           <ul className="deals">{mine.deals.slice(0, 8).map((d) => <DealLine key={d.id} d={d} now={now} />)}</ul>
         )}

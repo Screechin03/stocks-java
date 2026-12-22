@@ -1,3 +1,5 @@
+import { Export } from './charts';
+import { rupees } from './csv';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type Trade } from './api';
 import { inr } from './money';
@@ -86,6 +88,8 @@ export function Trades({ recent, symbol }: { recent: Trade[]; symbol: string }) 
           {state === 'failed' && <p className="error">Older trades can’t be loaded right now. <button className="link" onClick={() => load(next)}>Try again</button></p>}
           {state === 'idle' && next && <button className="link" onClick={() => load(next)}>Show older trades</button>}
           {state === 'idle' && !next && <p className="empty">{shown.length ? 'That’s all of them.' : `No trades in ${symbol} yet.`}</p>}
+          {shown.length > 0 && <Export name="trades" what={`these ${shown.length}`} rows={() => [['time', 'symbol', 'side', 'purpose', 'quantity', 'price_rupees', 'trade_id'],
+            ...shown.map((t) => [t.at, t.symbol, t.side, t.purpose ?? '', t.quantity, rupees(t.pricePaise), t.tradeId])]} />}
         </div>
       )}
     </section>

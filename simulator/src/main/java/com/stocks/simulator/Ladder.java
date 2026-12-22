@@ -34,14 +34,19 @@ final class Ladder {
     }
 
     static List<Quote> around(long fair, long step, long lower, long upper) {
+        return around(fair, step, lower, upper, 1);
+    }
+
+    /** @param depth how many times the usual number of shares to show at each price */
+    static List<Quote> around(long fair, long step, long lower, long upper, double depth) {
         long bestBid = Math.floorDiv(fair, step) * step;
         long bestAsk = bestBid + step;
         List<Quote> quotes = new ArrayList<>();
         for (int i = 0; i < LEVELS; i++) {
             long bid = bestBid - i * step;
             long ask = bestAsk + i * step;
-            if (bid >= lower) quotes.add(new Quote("BUY", bid, size(bid / step, i)));
-            if (ask <= upper) quotes.add(new Quote("SELL", ask, size(ask / step, i)));
+            if (bid >= lower) quotes.add(new Quote("BUY", bid, Math.max(1, Math.round(size(bid / step, i) * depth))));
+            if (ask <= upper) quotes.add(new Quote("SELL", ask, Math.max(1, Math.round(size(ask / step, i) * depth))));
         }
         return quotes;
     }
@@ -57,10 +62,11 @@ final class Ladder {
         List<Long> cancel = new ArrayList<>();
         for (Resting order : actual) {
             Quote wanted = missing.get(order.side() + order.price());
-            if (wanted != null && order.remaining() >= 25) {
+            // kept while it is between a quarter and twice the size wanted: liquidity can be turned down, too
+            if (wanted != null && order.remaining() * 4 >= wanted.quantity() && order.remaining() <= wanted.quantity() * 2) {
                 missing.remove(order.side() + order.price());
             } else {
-                cancel.add(order.id()); // wrong price, nearly used up, or a duplicate
+                cancel.add(order.id()); // wrong price, nearly used up, far too big, or a duplicate
             }
         }
         return new Plan(cancel, desired.stream().filter(q -> missing.containsKey(q.side() + q.price())).toList());

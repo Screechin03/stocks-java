@@ -14,8 +14,8 @@ import java.time.Instant;
  */
 public final class Dealer {
 
-    /** India's risk-free rate, roughly what a 3-month treasury bill pays. */
-    public static final double RATE = 0.065;
+    /** India's risk-free rate, roughly what a 3-month treasury bill pays. Players can change it: see Economy. */
+    public static final double RATE = Economy.Conditions.NORMAL.rate();
     static final long TICK = 5;
     private static final double YEAR_MILLIS = 365.0 * 24 * 60 * 60 * 1000;
 
@@ -36,13 +36,17 @@ public final class Dealer {
     }
 
     public static Quote quote(Contract c, long spotPaise, Instant now) {
+        return quote(c, spotPaise, now, Economy.Conditions.NORMAL);
+    }
+
+    public static Quote quote(Contract c, long spotPaise, Instant now, Economy.Conditions economy) {
         double years = years(now, c.expiry());
-        double vol = Surface.vol(spotPaise, c.strikePaise(), years);
-        double mid = BlackScholes.price(c.kind(), spotPaise, c.strikePaise(), years, RATE, vol);
+        double vol = Surface.vol(spotPaise, c.strikePaise(), years, economy.fear());
+        double mid = BlackScholes.price(c.kind(), spotPaise, c.strikePaise(), years, economy.rate(), vol);
         double half = Math.max(TICK, mid * 0.01); // 1% each way, at least one tick
         long bid = Math.max(0, (long) Math.floor((mid - half) / TICK) * TICK);
         long ask = Math.max(TICK, (long) Math.ceil((mid + half) / TICK) * TICK);
-        Greeks greeks = BlackScholes.greeks(c.kind(), spotPaise, c.strikePaise(), years, RATE, vol);
+        Greeks greeks = BlackScholes.greeks(c.kind(), spotPaise, c.strikePaise(), years, economy.rate(), vol);
         return new Quote(c.name(), bid, ask, Math.round(mid), vol, greeks);
     }
 }

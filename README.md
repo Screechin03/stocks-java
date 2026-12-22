@@ -13,10 +13,12 @@ nothing here is investment advice, and no real money is involved.
 | Page | What it is |
 | --- | --- |
 | Trade | A candle chart lying on a table. Tilt it to see volume as depth, drag the amber slider to push the price, buy and sell, borrow and sell short, set stop-loss and target clamps. |
-| Options | Every NIFTY 50 call and put as a landscape of blocks, priced with Black-Scholes. Buy and sell, and ask "what if" the index moves. |
-| Strategies | Try every setting of a trading rule on years of past prices at once, then let the best one trade live. |
+| Options | Every NIFTY 50 call and put as a landscape of blocks, priced with Black-Scholes. Buy and sell, ask "what if" the index moves, see the payoff at expiry, the volatility smile and the chain with put-call parity checked line by line. |
+| Strategies | Try every setting of a trading rule on years of past prices at once, read its risk report (growth per year, Sharpe, Sortino, Calmar, deepest fall, beta) against just holding, then let the best one trade live. |
 | Rewind | The order book over time, rebuilt from the stored orders. Drag the bar back to any moment and see what you owned then. |
-| Speed | How long an order takes and where the time goes, live, plus the results of the load tests. |
+| Analytics | Four views from beginner to quant. **You**: your wealth against NIFTY 50, drawdown, Sharpe, value at risk, a report card of round trips (win rate, profit factor, expectancy, Kelly) and a checklist of skills practised. **Market**: return distribution against the bell curve, skewness, kurtosis, Jarque-Bera, autocorrelation, variance ratio, rolling volatility, depth, spread, order book imbalance, microprice, Roll, Amihud, Kyle's lambda and a correlation matrix. **Lab**: dials for our own markets (uncertainty, trend, liquidity, spread, crowd) and the economy (interest rate, fear), news shocks, and live charts of what they change. **Exchange**: how long an order takes, where it waits, Little's law and the load tests. |
+
+Every table and chart with numbers worth keeping has a download button: plain CSV, rupees with two decimals, times in ISO 8601.
 
 ## Architecture
 

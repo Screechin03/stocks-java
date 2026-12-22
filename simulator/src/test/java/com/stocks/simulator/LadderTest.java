@@ -54,4 +54,27 @@ class LadderTest {
     void neverQuotesOutsideThePriceBand() {
         assertTrue(Ladder.around(299_900, 250, 200_000, 300_000).stream().allMatch(q -> q.price() <= 300_000));
     }
+
+    @Test
+    void moreLiquidityShowsMoreSharesAtTheSamePrices() {
+        var normal = Ladder.around(250_000, 250, 200_000, 300_000, 1);
+        var deep = Ladder.around(250_000, 250, 200_000, 300_000, 3);
+        assertEquals(normal.stream().map(Ladder.Quote::price).toList(), deep.stream().map(Ladder.Quote::price).toList());
+        for (int i = 0; i < normal.size(); i++) {
+            assertEquals(normal.get(i).quantity() * 3, deep.get(i).quantity(), 1);
+        }
+    }
+
+    @Test
+    void lessLiquidityReplacesOrdersThatAreNowTooBig() {
+        var normal = Ladder.around(250_000, 250, 200_000, 300_000, 1);
+        var resting = new java.util.ArrayList<Ladder.Resting>();
+        for (int i = 0; i < normal.size(); i++) {
+            resting.add(new Ladder.Resting(i, normal.get(i).side(), normal.get(i).price(), normal.get(i).quantity(), false));
+        }
+        assertTrue(Ladder.plan(normal, resting).cancel().isEmpty(), "nothing to do while nothing changed");
+        var thin = Ladder.plan(Ladder.around(250_000, 250, 200_000, 300_000, 0.3), resting);
+        assertEquals(resting.size(), thin.cancel().size());
+        assertEquals(resting.size(), thin.place().size());
+    }
 }

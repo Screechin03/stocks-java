@@ -29,6 +29,12 @@ class ApiExceptionHandler {
         return ProblemDetail.forStatusAndDetail(HttpStatus.SERVICE_UNAVAILABLE, OptionsController.capital(e.getMessage()) + ".");
     }
 
+    /** Economy settings out of range. */
+    @ExceptionHandler(IllegalArgumentException.class)
+    ProblemDetail outOfRange(IllegalArgumentException e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, OptionsController.capital(e.getMessage()) + ".");
+    }
+
     @ExceptionHandler(RestClientException.class)
     ProblemDetail otherServiceDown(RestClientException e) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.SERVICE_UNAVAILABLE, "Part of the exchange doesn't answer. Try again in a moment.");

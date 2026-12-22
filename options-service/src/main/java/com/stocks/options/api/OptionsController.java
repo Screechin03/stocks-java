@@ -9,6 +9,7 @@ import com.stocks.options.market.Calendar;
 import com.stocks.options.market.Calendar.Expiry;
 import com.stocks.options.market.Contract;
 import com.stocks.options.market.Dealer;
+import com.stocks.options.market.Economy;
 import com.stocks.options.market.Dealer.Quote;
 import com.stocks.options.market.Spot;
 import com.stocks.options.market.Underlyings;
@@ -27,6 +28,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -70,7 +72,10 @@ class OptionsController {
     private final Underlyings underlyings;
     private final Clock clock;
 
-    OptionsController(Desk desk, Holdings holdings, Spot spot, Underlyings underlyings, Clock clock) {
+    private final Economy economy;
+
+    OptionsController(Desk desk, Holdings holdings, Spot spot, Underlyings underlyings, Clock clock, Economy economy) {
+        this.economy = economy;
         this.desk = desk;
         this.holdings = holdings;
         this.spot = spot;
@@ -85,13 +90,30 @@ class OptionsController {
         Instant now = clock.instant();
         List<Expiry> expiries = Calendar.expiries(now);
         List<Long> strikes = Calendar.strikes(price, underlyings.step(underlying));
-        return new Board(underlying, price, Dealer.RATE, Desk.CLOSES_BEFORE.toSeconds(), true, expiries, strikes,
-                grid(underlying, Kind.CALL, expiries, strikes, price, now), grid(underlying, Kind.PUT, expiries, strikes, price, now));
+        Economy.Conditions conditions = economy.now();
+        return new Board(underlying, price, conditions.rate(), Desk.CLOSES_BEFORE.toSeconds(), true, expiries, strikes,
+                grid(underlying, Kind.CALL, expiries, strikes, price, now, conditions), grid(underlying, Kind.PUT, expiries, strikes, price, now, conditions));
     }
 
-    private static List<List<Quote>> grid(String underlying, Kind kind, List<Expiry> expiries, List<Long> strikes, long price, Instant now) {
+    private static List<List<Quote>> grid(String underlying, Kind kind, List<Expiry> expiries, List<Long> strikes, long price, Instant now,
+                                          Economy.Conditions conditions) {
         return expiries.stream().map(e -> strikes.stream()
-                .map(k -> Dealer.quote(new Contract(underlying, e.at(), k, kind), price, now)).toList()).toList();
+                .map(k -> Dealer.quote(new Contract(underlying, e.at(), k, kind), price, now, conditions)).toList()).toList();
+    }
+
+    @GetMapping("/economy")
+    Economy.Conditions economy() {
+        return economy.now();
+    }
+
+    /** Shared by everyone who plays. Prices on the board change at once; deals already made keep their price. */
+    @PutMapping("/economy")
+    Economy.Conditions setEconomy(@RequestBody Settings settings) {
+        return economy.set(new Economy.Conditions(settings.rate(), settings.fear())); // checked here: see ApiExceptionHandler
+    }
+
+    /** Plain numbers: checking them while reading the body would only produce a vague "failed to read request". */
+    record Settings(double rate, double fear) {
     }
 
     @GetMapping("/quote")
@@ -109,10 +131,11 @@ class OptionsController {
         Duration left = Duration.between(now, c.expiry());
         List<Instant> times = IntStream.range(0, TIMES)
                 .mapToObj(i -> left.isNegative() ? c.expiry() : now.plus(left.multipliedBy(i).dividedBy(TIMES - 1))).toList();
+        Economy.Conditions economy = this.economy.now();
         List<List<Long>> values = times.stream().map(t -> {
             double years = Dealer.years(t, c.expiry());
-            return prices.stream().map(s -> Math.round(BlackScholes.price(c.kind(), s, c.strikePaise(), years, Dealer.RATE,
-                    Surface.vol(s, c.strikePaise(), years)))).toList();
+            return prices.stream().map(s -> Math.round(BlackScholes.price(c.kind(), s, c.strikePaise(), years, economy.rate(),
+                    Surface.vol(s, c.strikePaise(), years, economy.fear())))).toList();
         }).toList();
         return new Scenarios(c.name(), price, prices, times, values);
     }

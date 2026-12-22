@@ -6,7 +6,7 @@ import { still } from './stage/view';
 
 interface Step { stage: Stage; name: string; who: string; what: string; why: string; broken: string }
 
-const STEPS: Step[] = [
+export const STEPS: Step[] = [
   {
     stage: 'RESERVE', name: 'Set the money aside', who: 'Ledger',
     what: 'The ledger checks what you have and reserves the most this order can cost, so you can’t spend the same rupee twice.',

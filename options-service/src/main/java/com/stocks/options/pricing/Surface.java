@@ -30,7 +30,12 @@ public final class Surface {
     }
 
     public static double vol(double spot, double strike, double years) {
-        double base = atTheMoney(years);
+        return vol(spot, strike, years, 1);
+    }
+
+    /** @param fear the whole surface, as a multiple of the usual: a nervous market expects bigger moves at every strike */
+    public static double vol(double spot, double strike, double years, double fear) {
+        double base = atTheMoney(years) * fear;
         // How far away the strike is, in standard deviations of the move expected until expiry: that makes one smile
         // fit every expiry.
         double away = Math.log(strike / spot) / (base * Math.sqrt(Math.max(years, SHORTEST)));
