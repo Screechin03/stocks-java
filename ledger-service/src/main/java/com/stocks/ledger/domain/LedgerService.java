@@ -1,21 +1,27 @@
 package com.stocks.ledger.domain;
 
+import com.stocks.contracts.EngineEvent;
+import com.stocks.contracts.EngineEvent.OrderUpdated;
 import com.stocks.contracts.EngineEvent.TradeExecuted;
-import com.stocks.contracts.Side;
+import com.stocks.contracts.Purpose;
 import com.stocks.ledger.domain.Journal.EntryType;
 import com.stocks.ledger.domain.LedgerExceptions.HoldVoidedException;
-import com.stocks.ledger.domain.LedgerExceptions.LedgerInvariantException;
-import com.stocks.ledger.domain.LedgerExceptions.MissingHoldException;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import com.stocks.ledger.domain.LedgerExceptions.ShortNotPossibleException;
+import com.stocks.ledger.domain.ShortRepository.Key;
 import org.springframework.dao.PessimisticLockingFailureException;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.resilience.annotation.Retryable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.stream.Collectors;
 
 /**
  * The ledger's use cases. Every public method is ONE database transaction (@Transactional on the class):
@@ -36,16 +42,18 @@ import java.util.List;
 @Transactional
 public class LedgerService {
 
-    private static final Logger log = LoggerFactory.getLogger(LedgerService.class);
-
     private final Journal journal;
     private final HoldRepository holds;
+    private final ShortRepository shorts;
     private final JdbcClient jdbc;
+    private final JdbcTemplate batches;
 
-    public LedgerService(Journal journal, HoldRepository holds, JdbcClient jdbc) {
+    public LedgerService(Journal journal, HoldRepository holds, ShortRepository shorts, JdbcClient jdbc, JdbcTemplate batches) {
         this.journal = journal;
         this.holds = holds;
+        this.shorts = shorts;
         this.jdbc = jdbc;
+        this.batches = batches;
     }
 
     /** Value arriving from the outside world (a bank transfer in, or shares transferred in). */
@@ -59,6 +67,45 @@ public class LedgerService {
     }
 
     /**
+     * Takes one thing from a trader and gives them another: the trade is agreed already, between them and the exchange.
+     * Both halves are one entry, so there is no moment in which only one of them has happened. Idempotent by reference.
+     *
+     * @return true if done now, false if it was done before
+     */
+    public boolean exchange(String reference, String owner, String gives, long givesAmount, String gets, long getsAmount) {
+        if (givesAmount <= 0 || getsAmount <= 0 || gives.equals(gets)) {
+            throw new IllegalArgumentException("an exchange needs two different things, and some of each");
+        }
+        return journal.post("exchange:" + reference, EntryType.EXCHANGE, List.of(
+                Posting.available(owner, gives, -givesAmount), Posting.external(gives, givesAmount),
+                Posting.external(gets, -getsAmount), Posting.available(owner, gets, getsAmount)));
+    }
+
+    /**
+     * Takes an asset back from everybody who holds it, for this much money per piece (0 = it is worth nothing any more).
+     *
+     * @return how many holders were paid now
+     */
+    public int redeem(String asset, long paisePerPiece) {
+        record Holder(String owner, long balance) {
+        }
+        List<Holder> holders = jdbc.sql("""
+                        SELECT owner, balance FROM accounts WHERE asset = :asset AND kind = 'AVAILABLE' AND balance > 0
+                        ORDER BY id FOR UPDATE""")
+                .param("asset", asset).query(Holder.class).list();
+        journal.postAll(holders.stream().map(h -> {
+            long pay = Math.multiplyExact(h.balance(), paisePerPiece);
+            List<Posting> postings = new ArrayList<>(List.of(
+                    Posting.available(h.owner(), asset, -h.balance()), Posting.external(asset, h.balance())));
+            if (pay > 0) {
+                postings.addAll(List.of(Posting.external(Hold.CASH, -pay), Posting.available(h.owner(), Hold.CASH, pay)));
+            }
+            return new Journal.Entry("redeem:" + asset + ":" + h.owner(), EntryType.REDEEM, postings);
+        }).toList());
+        return holders.size();
+    }
+
+    /**
      * Reserves cash (buy) or shares (sell) for a new order, BEFORE the order reaches the engine.
      * The engine never checks balances; it can't, it has no database. This hold is the only protection.
      *
@@ -66,93 +113,107 @@ public class LedgerService {
      * @throws LedgerExceptions.InsufficientFundsException not enough available; nothing is changed
      */
     public boolean placeHold(Hold hold) {
-        long amount = hold.amountFor(hold.quantity());
-        boolean posted = journal.post("hold:" + hold.orderId(), EntryType.HOLD, List.of(
-                Posting.available(hold.owner(), hold.asset(), -amount),
-                Posting.held(hold.owner(), hold.asset(), amount)));
+        ShortPosition position = hold.purpose() == Purpose.NORMAL ? null : shorts.lockOrCreate(Key.of(hold));
+        boolean posted = journal.post("hold:" + hold.orderId(), hold.entry(EntryType.HOLD), hold.reserve(hold.quantity()));
         if (posted) {
             holds.insert(hold);
-        } else if (holds.lock(hold.orderId()).isEmpty()) {
+            switch (hold.purpose()) { // after the retry check: a repeated request must not be refused because of itself
+                case NORMAL -> {
+                }
+                case SHORT -> requireNoneOwned(hold, position);
+                case COVER -> {
+                    long open = position.quantity() - position.closing();
+                    if (hold.quantity() > open) {
+                        throw new ShortNotPossibleException("NOTHING_TO_BUY_BACK", "only " + open + " borrowed shares left to buy back");
+                    }
+                    shorts.save(List.of(position.nowClosing(hold.quantity())));
+                }
+            }
+        } else if (holds.lock(Set.of(hold.orderId())).isEmpty()) {
             throw new HoldVoidedException(hold.orderId()); // the reference is a tombstone, see releaseAll
         }
         return posted;
     }
 
+    /** Who still has shares should sell those first. (The borrowed ones of other open orders don't count as theirs.) */
+    private void requireNoneOwned(Hold hold, ShortPosition position) {
+        long owned = position.quantity() + jdbc.sql("""
+                        SELECT COALESCE(SUM(balance), 0) FROM accounts WHERE owner = :owner AND asset = :symbol
+                        AND kind IN ('AVAILABLE', 'HELD', 'BORROWED')""")
+                .param("owner", hold.owner()).param("symbol", hold.symbol()).query(Long.class).single();
+        if (owned > 0) {
+            throw new ShortNotPossibleException("OWNS_SHARES", "sell the " + owned + " shares you own first");
+        }
+    }
+
     /**
-     * Settles one trade: cash buyer → seller, shares seller → buyer, both from the HELD amounts.
+     * Settles trades and releases holds, for a whole batch of engine events in ONE transaction: all of them or none.
      *
-     * The buyer's hold was sized at holdPrice per share, but the trade may execute cheaper (price improvement,
-     * or a market buy held at the upper price band). The difference goes back to the buyer's available cash.
+     * The order of the steps is what makes it safe. Locking the holds comes first, so a second delivery of the same
+     * event waits here, and by the time it asks "was this posted before?" the answer is already yes.
+     *
+     * @return how many of them changed something; the others were duplicates or had nothing to do
      */
+    public int apply(List<EngineEvent> events) {
+        Set<Long> orders = new TreeSet<>();
+        Set<String> references = new HashSet<>();
+        for (EngineEvent event : events) {
+            switch (event) {
+                case TradeExecuted t -> {
+                    orders.add(t.buyOrderId());
+                    orders.add(t.sellOrderId());
+                    references.add(SettlementBatch.reference(t));
+                }
+                case OrderUpdated u -> {
+                    if (u.releasedQuantity() > 0) {
+                        orders.add(u.orderId());
+                        references.add(SettlementBatch.releaseReference(u.orderId()));
+                    }
+                }
+            }
+        }
+        if (orders.isEmpty()) {
+            return 0;
+        }
+        SettlementBatch batch = batch(orders, references);
+        for (EngineEvent event : events) {
+            switch (event) {
+                case TradeExecuted t -> batch.settle(t);
+                case OrderUpdated u -> {
+                    if (u.releasedQuantity() > 0) batch.release(u.orderId(), u.releasedQuantity());
+                }
+            }
+        }
+        return write(batch);
+    }
+
     public boolean settle(TradeExecuted trade) {
-        Hold buy = holds.lock(trade.buyOrderId()).orElseThrow(() -> new MissingHoldException(trade.buyOrderId()));
-        Hold sell = holds.lock(trade.sellOrderId()).orElseThrow(() -> new MissingHoldException(trade.sellOrderId()));
-
-        long qty = trade.quantity();
-        long price = trade.pricePaise();
-        if (price > buy.holdPricePaise()) {
-            throw new LedgerInvariantException("trade " + trade.tradeId() + " at " + price
-                    + " exceeds buyer's hold price " + buy.holdPricePaise());
-        }
-
-        long heldCash = buy.amountFor(qty);              // qty × holdPrice
-        long paidCash = Math.multiplyExact(qty, price);  // qty × trade price
-        List<Posting> postings = new ArrayList<>(List.of(
-                Posting.held(buy.owner(), Hold.CASH, -heldCash),
-                Posting.available(sell.owner(), Hold.CASH, paidCash),
-                Posting.held(sell.owner(), trade.symbol(), -qty),
-                Posting.available(buy.owner(), trade.symbol(), qty)));
-        if (heldCash > paidCash) {
-            postings.add(Posting.available(buy.owner(), Hold.CASH, heldCash - paidCash)); // refund the difference
-        }
-
-        if (!journal.post("settle:" + trade.tradeId(), EntryType.SETTLE, postings)) {
-            return false; // already settled: Kafka redelivered it
-        }
-        holds.consume(buy.orderId(), qty);
-        holds.consume(sell.orderId(), qty);
-        insertFill(trade, buy, Side.BUY);
-        insertFill(trade, sell, Side.SELL);
-        return true;
+        return apply(List.of(trade)) == 1; // self-call is fine: we're already inside the transaction
     }
 
-    /**
-     * Returns reserved value to "available" for shares that will never trade (cancelled, expired, rejected).
-     * Reference is per ORDER: an order ends only once, so this can only ever happen once per order.
-     */
     public boolean release(long orderId, long shares) {
-        Hold hold = holds.lock(orderId).orElseThrow(() -> new MissingHoldException(orderId));
-        // Duplicate check FIRST. A redelivered release would otherwise fail the check below (open is already 0)
-        // and look like corruption. Safe from races: we hold the row lock on this order's hold.
-        if (journal.exists("release:" + orderId)) {
-            return false;
-        }
-        if (shares > hold.openQuantity()) {
-            throw new LedgerInvariantException("release of " + shares + " > open " + hold.openQuantity()
-                    + " for order " + orderId);
-        }
-        if (shares == 0) {
-            return false;
-        }
-        long amount = hold.amountFor(shares);
-        boolean posted = journal.post("release:" + orderId, EntryType.RELEASE, List.of(
-                Posting.held(hold.owner(), hold.asset(), -amount),
-                Posting.available(hold.owner(), hold.asset(), amount)));
-        if (posted) {
-            holds.consume(orderId, shares);
-            log.info("released {} {} for order {}", amount, hold.asset(), orderId);
-        }
-        return posted;
+        SettlementBatch batch = batch(Set.of(orderId), Set.of(SettlementBatch.releaseReference(orderId)));
+        batch.release(orderId, shares);
+        return write(batch) == 1;
     }
 
-    private void insertFill(TradeExecuted trade, Hold hold, Side side) {
-        jdbc.sql("""
-                        INSERT INTO fills (trade_id, order_id, owner, symbol, side, quantity, price_paise)
-                        VALUES (:trade, :order, :owner, :symbol, :side, :qty, :price)""")
-                .param("trade", trade.tradeId()).param("order", hold.orderId()).param("owner", hold.owner())
-                .param("symbol", trade.symbol()).param("side", side.name())
-                .param("qty", trade.quantity()).param("price", trade.pricePaise())
-                .update();
+    private SettlementBatch batch(Set<Long> orders, Set<String> references) {
+        Map<Long, Hold> locked = holds.lock(orders);
+        Set<Key> borrowed = locked.values().stream().filter(h -> h.purpose() != Purpose.NORMAL).map(Key::of).collect(Collectors.toSet());
+        return new SettlementBatch(locked, shorts.lock(borrowed), journal.posted(references));
+    }
+
+    /** The journal comes LAST: it locks the accounts, and everybody else who trades needs those. Lock late, commit soon. */
+    private int write(SettlementBatch batch) {
+        holds.saveOpenQuantities(batch.changedHolds());
+        shorts.save(batch.changedShorts());
+        batches.batchUpdate("""
+                        INSERT INTO fills (trade_id, order_id, owner, symbol, side, purpose, quantity, price_paise)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                batch.fills().stream().map(f -> new Object[]{f.trade().tradeId(), f.hold().orderId(), f.hold().owner(),
+                        f.trade().symbol(), f.side().name(), f.hold().purpose().name(), f.trade().quantity(), f.trade().pricePaise()}).toList());
+        journal.postAll(batch.entries());
+        return batch.entries().size();
     }
 
     /**
@@ -168,11 +229,11 @@ public class LedgerService {
         if (journal.claim("hold:" + orderId, EntryType.VOID)) {
             return false;
         }
-        Hold hold = holds.lock(orderId).orElse(null);
+        Hold hold = holds.lock(Set.of(orderId)).get(orderId);
         if (hold == null) {
             return false; // voided earlier
         }
-        return release(orderId, hold.openQuantity()); // self-call is fine: we're already inside the transaction
+        return release(orderId, hold.openQuantity());
     }
 
     @Transactional(readOnly = true)
@@ -180,14 +241,37 @@ public class LedgerService {
         return jdbc.sql("""
                         SELECT asset,
                                SUM(CASE WHEN kind = 'AVAILABLE' THEN balance ELSE 0 END) AS available,
-                               SUM(CASE WHEN kind = 'HELD'      THEN balance ELSE 0 END) AS held
+                               SUM(CASE WHEN kind = 'HELD'      THEN balance ELSE 0 END) AS held,
+                               SUM(CASE WHEN kind = 'BORROWED'  THEN -balance ELSE 0 END) AS borrowed,
+                               SUM(CASE WHEN kind = 'MARGIN'    THEN balance ELSE 0 END) AS margin
                         FROM accounts WHERE owner = :owner GROUP BY asset ORDER BY asset""")
                 .param("owner", owner)
-                .query((rs, n) -> new Balance(rs.getString("asset"), rs.getLong("available"), rs.getLong("held")))
+                .query((rs, n) -> new Balance(rs.getString("asset"), rs.getLong("available"), rs.getLong("held"),
+                        rs.getLong("borrowed"), rs.getLong("margin")))
                 .list();
     }
 
-    /** INR amounts in paise, stock amounts in shares. */
-    public record Balance(String asset, long available, long held) {
+    /**
+     * INR amounts in paise, stock amounts in shares.
+     *
+     * @param held     reserved for open orders, including shares that were borrowed for them
+     * @param borrowed shares to give back one day, as a positive number
+     * @param margin   money that secures them
+     */
+    public record Balance(String asset, long available, long held, long borrowed, long margin) {
+        public Balance(String asset, long available, long held) {
+            this(asset, available, held, 0, 0);
+        }
+    }
+
+    public record Filled(long quantity, long valuePaise) {
+    }
+
+    /** By owner AND order: the index starts with the owner, so this reads one trader's fills and not all of them. */
+    public Filled filled(String owner, long orderId) {
+        return jdbc.sql("""
+                        SELECT COALESCE(SUM(quantity), 0) AS quantity, COALESCE(SUM(quantity * price_paise), 0) AS value_paise
+                        FROM fills WHERE owner = :owner AND order_id = :order""")
+                .param("owner", owner).param("order", orderId).query(Filled.class).single();
     }
 }

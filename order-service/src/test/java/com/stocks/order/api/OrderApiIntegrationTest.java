@@ -5,10 +5,13 @@ import com.stocks.contracts.EngineEvent;
 import com.stocks.contracts.EngineEvent.OrderState;
 import com.stocks.contracts.EngineEvent.OrderUpdated;
 import com.stocks.contracts.EngineEvent.TradeExecuted;
+import com.stocks.contracts.EngineTimes;
 import com.stocks.contracts.MessageCodec;
 import com.stocks.contracts.OrderCommand;
 import com.stocks.contracts.OrderCommand.CancelOrder;
 import com.stocks.contracts.OrderCommand.NewOrder;
+import com.stocks.contracts.Purpose;
+import com.stocks.contracts.ShortChanged;
 import com.stocks.contracts.Side;
 import com.stocks.contracts.Topics;
 import com.stocks.order.ledger.LedgerClient;
@@ -24,7 +27,9 @@ import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.producer.ProducerConfig;
+import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.TopicPartition;
+import org.apache.kafka.common.header.Header;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
 import org.junit.jupiter.api.AfterEach;
@@ -46,6 +51,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -176,6 +182,42 @@ class OrderApiIntegrationTest {
     }
 
     @Test
+    void theTraceOfTheRequestContinuesBehindTheOutbox() throws Exception {
+        String trace = "4bf92f3577b34da6a3ce929d0e0e4736";
+        String body = mvc.perform(post("/api/orders").with(trader("alice"))
+                        .header("traceparent", "00-" + trace + "-00f067aa0ba902b7-01")
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"symbol":"TCS","side":"SELL","type":"LIMIT","price":"3500.00","quantity":10}"""))
+                .andExpect(status().isAccepted()).andReturn().getResponse().getContentAsString();
+        long id = ((Number) JsonPath.read(body, "$.id")).longValue();
+
+        Header header = awaitCommand(id, NewOrder.class).headers().lastHeader("traceparent");
+
+        assertNotNull(header, "another thread sends it later, but it is still the same story");
+        assertTrue(new String(header.value(), StandardCharsets.US_ASCII).startsWith("00-" + trace + "-"));
+    }
+
+    @Test
+    void reportsHowFastItIs() throws Exception {
+        long id = placeAndGetId("alice", """
+                {"symbol":"TCS","side":"SELL","type":"LIMIT","price":"3500.00","quantity":10}""");
+        awaitCommand(id, NewOrder.class);
+        var answer = new ProducerRecord<>(Topics.EXECUTIONS, "TCS",
+                MessageCodec.encode(new OrderUpdated("TCS-900", "TCS", 900, id, OrderState.OPEN, 10, 0, null)));
+        Instant now = Instant.now();
+        answer.headers().add(EngineTimes.HEADER, new EngineTimes(now.getEpochSecond() * 1_000_000 + now.getNano() / 1_000, 500).toBytes());
+        engineProducer.send(answer);
+
+        await().atMost(Duration.ofSeconds(15)).untilAsserted(() -> mvc.perform(get("/api/speed").with(trader("bob")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.stages[?(@.stage=='RESERVE')].count").value(org.hamcrest.Matchers.hasItem(org.hamcrest.Matchers.greaterThan(0))))
+                .andExpect(jsonPath("$.stages[?(@.stage=='TOTAL')].count").value(org.hamcrest.Matchers.hasItem(org.hamcrest.Matchers.greaterThan(0))))
+                .andExpect(jsonPath("$.ordersPerSecond.length()").value(60)));
+        mvc.perform(get("/api/speed").param("seconds", "5").with(trader("bob"))).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/speed")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
     void engineEventsDriveTheOrderStatus() throws Exception {
         long sell = placeAndGetId("alice", """
                 {"symbol":"INFY","side":"SELL","type":"LIMIT","price":"1500.00","quantity":10}""");
@@ -295,6 +337,12 @@ class OrderApiIntegrationTest {
         mvc.perform(get("/api/orders").with(trader("lister")))
                 .andExpect(jsonPath("$.length()").value(1))
                 .andExpect(jsonPath("$[0].id").value(id));
+        // Looking back: still open, so it also waits an hour from now. But it didn't exist yet on 1 January.
+        Instant later = Instant.now().plusSeconds(3600);
+        mvc.perform(get("/api/orders").param("symbol", "TCS").param("from", later.toString()).param("to", later.toString()).with(trader("lister")))
+                .andExpect(jsonPath("$.length()").value(1)).andExpect(jsonPath("$[0].id").value(id));
+        mvc.perform(get("/api/orders").param("symbol", "TCS").param("from", "2026-01-01T00:00:00Z").param("to", "2026-01-02T00:00:00Z").with(trader("lister")))
+                .andExpect(jsonPath("$.length()").value(0));
         mvc.perform(get("/api/orders").param("activeIn", "TCS").with(trader("lister")))
                 .andExpect(jsonPath("$.length()").value(1));
         mvc.perform(get("/api/orders").param("activeIn", "INFY").with(trader("lister")))
@@ -406,7 +454,7 @@ class OrderApiIntegrationTest {
     @Test
     void anAttemptThatLostItsLeaseCannotPlaceASecondOrder() {
         Instant now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS).minusSeconds(100);
-        long id = triggers.create("fred", "FROZEN", Side.SELL, 1, 100L, null, now);
+        long id = triggers.create("fred", "FROZEN", Side.SELL, com.stocks.contracts.Purpose.NORMAL, 1, 100L, null, now);
         assertEquals(1, triggers.fire("FROZEN", 90, now, now.plusSeconds(1000))); // not due yet for the real runner
         Instant due = now.plusSeconds(1000);
         assertTrue(triggers.lease(71, due, due.plusSeconds(5)).isPresent());
@@ -460,6 +508,88 @@ class OrderApiIntegrationTest {
         }
     }
 
+    // ---- borrowed shares ----
+
+    @Autowired org.springframework.beans.factory.ObjectProvider<org.springframework.kafka.listener.CommonErrorHandler> errorHandlers;
+
+    /** With two of them Spring Boot silently uses its own, which gives up after 10 tries: a guard could miss its price. */
+    @Test
+    void thereIsExactlyOneErrorHandler() {
+        org.junit.jupiter.api.Assertions.assertNotNull(errorHandlers.getIfUnique());
+    }
+
+    @Test
+    void aShortSaleAsksForADepositAndABuyBackForNothing() throws Exception {
+        long sale = placeAndGetId("sara", """
+                {"symbol":"TCS","side":"SELL","purpose":"SHORT","type":"LIMIT","price":"3500.00","quantity":10}""");
+        verify(ledger).placeHold(new HoldRequest(sale, "sara", "TCS", Side.SELL, Purpose.SHORT, 10, 400_000));
+        long cover = placeAndGetId("sara", """
+                {"symbol":"TCS","side":"BUY","purpose":"COVER","type":"MARKET","quantity":10}""");
+        verify(ledger).placeHold(new HoldRequest(cover, "sara", "TCS", Side.BUY, Purpose.COVER, 10, 0));
+        mvc.perform(get("/api/orders/{id}", sale).with(trader("sara"))).andExpect(jsonPath("$.purpose").value("SHORT"));
+        assertEquals(new NewOrder(sale, "TCS", Side.SELL, com.stocks.contracts.OrderType.LIMIT, 350_000, 10),
+                MessageCodec.decodeCommand(awaitCommand(sale, NewOrder.class).value()), "the engine doesn't know that they are borrowed");
+
+        when(ledger.placeHold(any())).thenReturn(HoldOutcome.OWNS_SHARES);
+        placeOrder("sara", """
+                {"symbol":"TCS","side":"SELL","purpose":"SHORT","type":"MARKET","quantity":1}""")
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.detail").value("sell the shares you own first"));
+    }
+
+    @Test
+    void purposeAndSideMustFit() throws Exception {
+        for (String json : new String[]{
+                """
+                {"symbol":"TCS","side":"BUY","purpose":"SHORT","type":"MARKET","quantity":1}""",
+                """
+                {"symbol":"TCS","side":"SELL","purpose":"COVER","type":"MARKET","quantity":1}""",
+                """
+                {"symbol":"TCS","side":"BUY","purpose":"COVER","type":"LIMIT","price":"3500.00","quantity":1}"""}) {
+            placeOrder("sara", json).andExpect(status().isBadRequest());
+        }
+        trigger("sara", """
+                {"symbol":"TCS","side":"SELL","purpose":"COVER","quantity":1,"lower":"3400.00"}""").andExpect(status().isBadRequest());
+    }
+
+    private void owes(String trader, long open, long limit, long version) {
+        ShortChanged change = new ShortChanged(trader, "INFY", open, limit, version);
+        engineProducer.send(Topics.SHORTS, change.key(), MessageCodec.encode(change));
+    }
+
+    private void awaitGuard(String trader, int quantity, double limit) {
+        await().atMost(Duration.ofSeconds(15)).untilAsserted(() -> mvc.perform(get("/api/triggers").with(trader(trader)))
+                .andExpect(jsonPath("$[0].status").value("WAITING")).andExpect(jsonPath("$[0].forced").value(true))
+                .andExpect(jsonPath("$[0].quantity").value(quantity)).andExpect(jsonPath("$[0].upper").value(limit)));
+    }
+
+    @Test
+    void theExchangeBuysBorrowedSharesBackBeforeTheSecurityIsUsedUp() throws Exception {
+        owes("shon", 10, 163_600, 1);
+        awaitGuard("shon", 10, 1636.00);
+        owes("shon", 6, 170_000, 3);
+        awaitGuard("shon", 6, 1700.00);
+        owes("shon", 10, 163_600, 1); // Kafka delivers an old message again
+        Thread.sleep(500);
+        awaitGuard("shon", 6, 1700.00);
+        long guard = ((Number) JsonPath.read(mvc.perform(get("/api/triggers").with(trader("shon"))).andReturn().getResponse()
+                .getContentAsString(), "$[0].id")).longValue();
+        mvc.perform(delete("/api/triggers/{id}", guard).with(trader("shon"))).andExpect(status().isBadRequest());
+
+        publish(trade("INFY", 165_000)); // high, but not high enough
+        publish(trade("INFY", 170_500));
+        awaitTrigger("shon", "DONE");
+
+        OrderRecord order = store.findRecent("shon").getFirst();
+        assertEquals(List.of(Side.BUY, Purpose.COVER, 6L), List.of(order.side(), order.purpose(), order.quantity()));
+        assertEquals(1, store.findRecent("shon").size());
+
+        owes("shon", 2, 168_000, 5);  // there were only 4 sellers: it tries again
+        awaitGuard("shon", 2, 1680.00);
+        owes("shon", 0, 0, 7);
+        await().atMost(Duration.ofSeconds(15)).untilAsserted(() -> mvc.perform(get("/api/triggers").with(trader("shon")))
+                .andExpect(jsonPath("$[?(@.status == 'WAITING')]").isEmpty()));
+    }
+
     // ---- listings ----
 
     private ResultActions list(String who, String symbol, String source) throws Exception {
@@ -481,5 +611,37 @@ class OrderApiIntegrationTest {
                 .andExpect(jsonPath("$.length()").value(5));
         placeAndGetId("alice", """
                 {"symbol":"NIFTY50","side":"BUY","type":"LIMIT","price":"25700.00","quantity":1}""");
+    }
+
+    // ---- orders on behalf of a trader ----
+
+    @Test
+    void theSameRequestIsOneOrderEvenWhenItArrivesManyTimesAtOnce() throws Exception {
+        String body = """
+                {"requestId":"strategy-1-500","trader":"meera","symbol":"TCS","side":"BUY","quantity":3}""";
+        List<String> answers = new CopyOnWriteArrayList<>();
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(6)) {
+            for (int i = 0; i < 6; i++) {
+                pool.submit(() -> answers.add(mvc.perform(post("/internal/orders").contentType(MediaType.APPLICATION_JSON)
+                        .content(body)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString()));
+            }
+        }
+        assertEquals(6, answers.size());
+        assertEquals(1, answers.stream().map(a -> (Long) JsonPath.read(a, "$.id")).distinct().count());
+        assertEquals(1, store.findRecent("meera").size());
+
+        // Whoever lost the race had already reserved money. All of that, and only that, is given back.
+        long winner = store.findRecent("meera").getFirst().id();
+        await().atMost(Duration.ofSeconds(10)).until(() -> store.abandonedHolds(Instant.now()).isEmpty());
+        int reserved = (int) org.mockito.Mockito.mockingDetails(ledger).getInvocations().stream()
+                .filter(i -> i.getMethod().getName().equals("placeHold")).count();
+        verify(ledger, org.mockito.Mockito.times(reserved - 1)).releaseHold(org.mockito.ArgumentMatchers.longThat(id -> id != winner));
+        verify(ledger, org.mockito.Mockito.never()).releaseHold(winner);
+    }
+
+    @Test
+    void onlyInternalPathsWorkWithoutAToken() throws Exception {
+        mvc.perform(get("/api/orders")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/internal/orders/meera/1")).andExpect(status().isNotFound());
     }
 }

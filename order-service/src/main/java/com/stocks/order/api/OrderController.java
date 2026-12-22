@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.net.URI;
+import java.time.Instant;
 import java.util.List;
 
 /**
@@ -54,6 +55,13 @@ public class OrderController {
                 ? orders.recent(jwt.getSubject())
                 : orders.active(jwt.getSubject(), activeIn);
         return found.stream().map(OrderResponse::from).toList();
+    }
+
+    /** Your orders in one stock that were waiting at some moment of that time. For looking back at the order book. */
+    @GetMapping(value = "/orders", params = {"symbol", "from", "to"})
+    public List<OrderResponse> aliveBetween(@AuthenticationPrincipal Jwt jwt, @RequestParam String symbol,
+                                            @RequestParam Instant from, @RequestParam Instant to) {
+        return orders.aliveBetween(jwt.getSubject(), symbol, from, to).stream().map(OrderResponse::from).toList();
     }
 
     @GetMapping("/orders/{id}")

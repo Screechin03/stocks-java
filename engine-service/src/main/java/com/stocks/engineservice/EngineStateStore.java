@@ -1,6 +1,7 @@
 package com.stocks.engineservice;
 
 import com.stocks.contracts.Topics;
+import com.stocks.replay.EngineState;
 import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.common.TopicPartition;

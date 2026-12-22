@@ -4,6 +4,7 @@ import com.stocks.ledger.domain.LedgerExceptions.HoldVoidedException;
 import com.stocks.ledger.domain.LedgerExceptions.InsufficientFundsException;
 import com.stocks.ledger.domain.LedgerExceptions.LedgerInvariantException;
 import com.stocks.ledger.domain.LedgerExceptions.MissingHoldException;
+import com.stocks.ledger.domain.LedgerExceptions.ShortNotPossibleException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ProblemDetail;
@@ -17,6 +18,13 @@ public class ApiExceptionHandler {
     @ExceptionHandler(InsufficientFundsException.class)
     ProblemDetail insufficient(InsufficientFundsException e) {
         return problem(HttpStatusCode.valueOf(422), "Insufficient funds", e.getMessage());
+    }
+
+    @ExceptionHandler(ShortNotPossibleException.class)
+    ProblemDetail notPossible(ShortNotPossibleException e) {
+        ProblemDetail pd = problem(HttpStatusCode.valueOf(422), "Not possible", e.getMessage());
+        pd.setProperty("code", e.code()); // for programs. The text is for people, and may change
+        return pd;
     }
 
     @ExceptionHandler(MissingHoldException.class)

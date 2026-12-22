@@ -1,11 +1,17 @@
 import { useCallback, useEffect, useState } from 'react';
 import { onExpired, session, type Session } from './api';
 import { Desk } from './Desk';
+import { Header, usePage } from './Header';
 import { Login } from './Login';
+import { Options } from './Options';
+import { Rewind } from './Rewind';
+import { Speed } from './Speed';
+import { Strategies } from './Strategies';
 
 export function App() {
   const [user, setUser] = useState<Session | null>(() => session.load());
   const [notice, setNotice] = useState('');
+  const page = usePage();
 
   const leave = useCallback((message = '') => {
     session.clear();
@@ -28,5 +34,14 @@ export function App() {
       />
     );
   }
-  return <Desk user={user.username} onLeave={() => leave()} />;
+  const header = <Header user={user.username} onLeave={() => leave()} />;
+  return page === 'trade' ? <Desk header={header} /> : (
+    <div className="pages-shell">
+      {header}
+      {page === 'options' && <Options />}
+      {page === 'strategies' && <Strategies />}
+      {page === 'rewind' && <Rewind />}
+      {page === 'speed' && <Speed />}
+    </div>
+  );
 }

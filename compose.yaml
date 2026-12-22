@@ -89,6 +89,26 @@ services:
       kafka:
         condition: service_healthy
 
+  # Only with ./dev.sh observe. A "profile" keeps a service out of a normal `docker compose up`.
+  # One order's way through all services:  http://localhost:16686
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0
+    container_name: jaeger
+    profiles: [observe]
+    ports:
+      - "127.0.0.1:16686:16686"   # the web page
+      - "127.0.0.1:4318:4318"     # where the services send their spans (OTLP over HTTP, the common standard)
+
+  # All numbers over time:  http://localhost:9090
+  prometheus:
+    image: prom/prometheus:v3.17.0-distroless
+    container_name: prometheus
+    profiles: [observe]
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./infra/observe/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+
 volumes:
   kafka-data:
   mysql-data:

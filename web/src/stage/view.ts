@@ -8,7 +8,7 @@ import type { RestingOrder, Stop } from '../money';
  * The market is white (up) and graphite (down). Amber is only ever used for what is YOURS:
  * the slider in your hand, what you paid, your orders, your trades.
  */
-export const COLOR = { up: '#fbfbf7', down: '#2b2e2c', yours: '#f5a524', ink: '#1b1d1c', board: '#b4b9b3', cut: '#979d97' };
+export const COLOR = { up: '#fbfbf7', down: '#2b2e2c', yours: '#f5a524', alarm: '#8f2413', ink: '#1b1d1c', board: '#b4b9b3', cut: '#979d97' };
 
 /** World units: x = time (the newest candle stands at 0), y = price, z = how far something sticks out of the board. */
 export const HEIGHT = 16;      // the visible price range
@@ -29,6 +29,8 @@ export interface StageProps {
   /** gain or loss as a fraction of what you paid, for the spirit level */
   lean: number;
   gainText: string;
+  /** before the average price: "You paid", or "You sold at" for borrowed shares */
+  averageLabel: string;
   orders: RestingOrder[];
   stops: Stop[];
   fills: Trade[];
@@ -60,6 +62,8 @@ export interface View {
   reading: number | null;
   width: number; left: number; right: number; bookX: number; sliderX: number; pitchX: number; visibleBars: number; mostVolume: number;
   yaw: number; pitch: number; wantYaw: number; wantPitch: number;
+  /** your hand is turning the board right now */
+  turning: boolean;
   /** 0 = flat, 1 = tilted. Flat pushes everything back into the board, or perspective would shift prices off their lines. */
   deep: number;
   tags: Map<string, HTMLElement>;
@@ -71,7 +75,7 @@ export const TILT = { yaw: 0.5, pitch: 0.3 };
 export const newView = (): View => ({
   mid: 0, span: 1, last: 0, ready: false, dragging: false, held: null, zoom: null, reading: null,
   width: 40, left: -90, right: 12.5, bookX: 5.2, sliderX: 2.7, pitchX: 1, visibleBars: 30, mostVolume: 1,
-  yaw: 0, pitch: 0, wantYaw: TILT.yaw, wantPitch: TILT.pitch, deep: 0, tags: new Map(),
+  yaw: 0, pitch: 0, wantYaw: TILT.yaw, wantPitch: TILT.pitch, turning: false, deep: 0, tags: new Map(),
 });
 
 /** A wider price axis for a drag that starts at height y, so that the price in your hand sits exactly under the pointer. */
@@ -95,7 +99,7 @@ const point = new THREE.Vector3();
 const matrix = new THREE.Matrix4();
 
 /** Labels are plain DOM on top of the canvas: crisp text. The scene moves them every frame. `half` = half the label's width, to keep it on screen. */
-export function tag(v: View, camera: THREE.Camera, size: Size, key: string, at: [number, number, number] | null, text?: string, half = 0) {
+export function tag(v: Pick<View, 'tags'>, camera: THREE.Camera, size: Size, key: string, at: [number, number, number] | null, text?: string, half = 0) {
   const el = v.tags.get(key);
   if (!el) return;
   el.style.visibility = at ? 'visible' : 'hidden';

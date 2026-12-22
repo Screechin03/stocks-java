@@ -6,8 +6,8 @@ import org.apache.kafka.common.config.TopicConfig;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.kafka.config.TopicBuilder;
-import org.springframework.kafka.listener.CommonContainerStoppingErrorHandler;
-import org.springframework.kafka.listener.CommonErrorHandler;
+import org.springframework.kafka.config.ContainerCustomizer;
+import org.springframework.kafka.listener.ConcurrentMessageListenerContainer;
 
 @Configuration
 public class KafkaConfig {
@@ -43,14 +43,12 @@ public class KafkaConfig {
     }
 
     /**
-     * If processing a command fails for an INFRASTRUCTURE reason (e.g. we can't publish events), the in-memory
-     * book has already changed but the Kafka transaction rolled back. Retrying that command against the changed
-     * book would be wrong. So we stop consuming instead; /actuator/health turns DOWN, and restarting the
-     * listener rebuilds the books by replay. ("Crash-only" design: recovery is the same code path as startup.)
-     * Spring Boot picks this bean up automatically for every @KafkaListener.
+     * "Fenced" = Kafka has given up on this producer, because its transaction took too long or a newer one took over.
+     * By default Spring logs that and continues with the NEXT batch: the events of this one would be lost. Stop instead;
+     * StartOver notices and begins again. (It also handles every other failure, as the AfterRollbackProcessor.)
      */
     @Bean
-    CommonErrorHandler stopOnError() {
-        return new CommonContainerStoppingErrorHandler();
+    ContainerCustomizer<Object, Object, ConcurrentMessageListenerContainer<Object, Object>> neverSkipABatch() {
+        return container -> container.getContainerProperties().setStopContainerWhenFenced(true);
     }
 }

@@ -18,6 +18,9 @@ public final class Topics {
     /** Who bought or sold what (two per trade). Key = trader. Written by ledger-service after settlement. */
     public static final String FILLS = "fills";
 
+    /** What each trader has borrowed (see ShortChanged). Key = trader and symbol. Compacted. Written by ledger-service. */
+    public static final String SHORTS = "shorts";
+
     /**
      * Partitions per topic = the maximum number of engine threads that can work in parallel.
      * Every symbol hashes to exactly one partition, so all orders for one symbol stay in order.

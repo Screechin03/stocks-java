@@ -25,6 +25,7 @@ export function Stage(props: StageProps) {
   useLayoutEffect(() => { data.current = props; });
 
   useEffect(() => {
+    if (view.current.turning) return; // your hand decides, not the button
     view.current.wantYaw = props.flat ? 0 : TILT.yaw;
     view.current.wantPitch = props.flat ? 0 : TILT.pitch;
   }, [props.flat]);
@@ -84,7 +85,7 @@ export function Stage(props: StageProps) {
         </div>
         <div aria-hidden="true">
           {stops.flatMap((s) => (['lower', 'upper'] as const).filter((side) => s[side] !== null).map((side) => (
-            <span key={`${s.id}${side}`} ref={hook(`stop${s.id}${side}`)} className="tag yours side"><i data-text /></span>
+            <span key={`${s.id}${side}`} ref={hook(`stop${s.id}${side}`)} className={`tag ${s.forced ? 'alarm' : 'yours'} side`}><i data-text /></span>
           )))}
         </div>
         <div ref={hook('reading')} className="tag reading" aria-hidden="true">

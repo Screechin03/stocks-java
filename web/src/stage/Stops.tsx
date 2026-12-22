@@ -9,6 +9,7 @@ import { COLOR, HEIGHT, ease, tag, yOf, type Shared } from './view';
 /**
  * Your stop-loss and your target: two clamps on the slider's rail. When the slider reaches one, your shares are sold.
  * Drag a clamp to change its price. If its price is off the board, it waits at the end of the rail.
+ * The exchange's own clamp, which buys back borrowed shares in time, is dark red and can't be moved.
  */
 export function Stops({ view, data, stop }: Shared & { stop: Stop }) {
   return (
@@ -61,21 +62,21 @@ function Clamp({ view, data, stop, side, price }: Shared & { stop: Stop; side: '
     const g = group.current;
     g.position.set(v.sliderX, held ? y : ease(g.position.y, y, 16, dt), ease(g.position.z, held ? 0.62 : 0.42, 14, dt));
     g.scale.setScalar(ease(g.scale.x, held ? 1.1 : hover ? 1.06 : 1, 14, dt));
-    const verb = stop.side === 'SELL' ? 'Sell' : 'Buy';
+    const verb = stop.verb ?? (stop.side === 'SELL' ? 'Sell' : 'Buy');
     tag(v, camera, size, `stop${stop.id}${side}`, [v.sliderX + 1.6, g.position.y, 0.9], `${verb} ${stop.quantity} at ${inr(shown.current)}`);
   });
 
   return (
     <group ref={group} position={[2.7, 0, 0.42]}>
       <mesh geometry={clamp} castShadow receiveShadow>
-        <meshPhysicalMaterial color={COLOR.yours} roughness={0.3} clearcoat={0.8} />
+        <meshPhysicalMaterial color={stop.forced ? COLOR.alarm : COLOR.yours} roughness={0.3} clearcoat={0.8} />
       </mesh>
       <mesh geometry={knob} castShadow>
         <meshStandardMaterial color="#a9ada7" metalness={0.7} roughness={0.4} />
       </mesh>
-      <mesh visible={false} onPointerDown={grab} onPointerOver={(e) => { e.stopPropagation(); setHover(true); }} onPointerOut={() => setHover(false)}>
+      {!stop.forced && <mesh visible={false} onPointerDown={grab} onPointerOver={(e) => { e.stopPropagation(); setHover(true); }} onPointerOut={() => setHover(false)}>
         <boxGeometry args={[3.6, 1.7, 1]} />
-      </mesh>
+      </mesh>}
     </group>
   );
 }

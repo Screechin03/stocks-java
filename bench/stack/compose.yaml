@@ -1,0 +1,24 @@
+# A second, separate Kafka and MySQL for load tests, on other ports and with their own data. Your own exchange is not
+# touched, and everything in here is thrown away afterwards. Started by bench/run.sh, never by hand.
+name: stocks-bench
+services:
+  kafka:
+    extends: { file: ../../compose.yaml, service: kafka }
+    container_name: stocks-bench-kafka
+    ports: !override ["19092:19093"]
+    environment:
+      KAFKA_HEAP_OPTS: -Xms512m -Xmx512m
+      KAFKA_LISTENERS: INTERNAL://:19092,EXTERNAL://:19093,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:19092,EXTERNAL://localhost:19092
+      CLUSTER_ID: stocks-java-bench-01
+    volumes: !override ["kafka:/var/lib/kafka/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server kafka:19092 > /dev/null 2>&1"]
+  mysql:
+    extends: { file: ../../compose.yaml, service: mysql }
+    container_name: stocks-bench-mysql
+    ports: !override ["13306:3306"]
+    volumes: !override ["mysql:/var/lib/mysql", "../../infra/mysql:/docker-entrypoint-initdb.d:ro"]
+volumes:
+  kafka:
+  mysql:

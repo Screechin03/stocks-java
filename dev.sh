@@ -5,6 +5,7 @@
 #   ./dev.sh down     stop everything (data is kept)
 #   ./dev.sh status   what is running
 #   ./dev.sh logs X   follow one service, e.g. ./dev.sh logs order-service
+#   ./dev.sh observe on|off   traces (Jaeger) and metrics (Prometheus)
 #   ./dev.sh reset    stop and DELETE all data (orders, money, users)
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -12,7 +13,7 @@ cd "$(dirname "$0")"
 RUN=.run
 COMPOSE=${COMPOSE:-docker compose}
 # start order = who needs whom: auth first, the bots last
-SERVICES=(auth-service:8084 ledger-service:8083 engine-service:8082 order-service:8081 market-data:8085 history-service:8087 gateway-service:8080 simulator:8086)
+SERVICES=(auth-service:8084 ledger-service:8083 engine-service:8082 order-service:8081 market-data:8085 history-service:8087 strategy-service:8088 options-service:8089 gateway-service:8080 simulator:8086)
 
 java_21() {
   [ -x /usr/libexec/java_home ] && export JAVA_HOME=$(/usr/libexec/java_home -v 21)
@@ -26,7 +27,10 @@ start() {
   local name=$1 port=$2
   if alive "$name"; then echo "$name already running"; return; fi
   cp "$name"/target/"$name"-*-SNAPSHOT.jar "$RUN/$name.jar"
-  nohup "$JAVA" -Xmx256m -jar "$RUN/$name.jar" > "$RUN/$name.log" 2>&1 &
+  # Without an endpoint, spans go nowhere. It must be absent then, not empty: Spring would take "" for an address.
+  local trace=-Dtracing=off
+  [ -f $RUN/observe ] && trace=-Dmanagement.opentelemetry.tracing.export.otlp.endpoint=http://localhost:4318/v1/traces
+  nohup "$JAVA" "$trace" -Xmx256m -jar "$RUN/$name.jar" > "$RUN/$name.log" 2>&1 &
   echo $! > "$RUN/$name.pid"
   for _ in $(seq 60); do
     curl -sf "localhost:$port/actuator/health" > /dev/null && break
@@ -44,6 +48,21 @@ stop_one() {
     echo "stopped $1"
   fi
   rm -f "$RUN/$1.pid"
+}
+
+observe() {
+  java_21
+  if [ "$1" = on ]; then
+    $COMPOSE --profile observe up -d jaeger prometheus
+    touch $RUN/observe
+  else
+    rm -f $RUN/observe
+    $COMPOSE --profile observe rm -sf jaeger prometheus
+  fi
+  for entry in ledger-service:8083 engine-service:8082 order-service:8081 gateway-service:8080; do
+    stop_one "${entry%%:*}"; start "${entry%%:*}" "${entry##*:}" # they read the setting when they start
+  done
+  [ "$1" = on ] && echo "traces: http://localhost:16686   metrics: http://localhost:9090" || true
 }
 
 restart() {
@@ -78,7 +97,7 @@ up() {
 }
 
 down() {
-  for entry in web simulator gateway-service history-service market-data order-service engine-service ledger-service auth-service; do
+  for entry in web simulator gateway-service options-service strategy-service history-service market-data order-service engine-service ledger-service auth-service; do
     stop_one "$entry"
   done
   $COMPOSE stop
@@ -87,6 +106,7 @@ down() {
 case "${1:-}" in
   up) up ;;
   down) down ;;
+  observe) observe "${2:?on or off?}" ;;
   restart) restart "${2:?which service?}" ;;
   status) for e in "${SERVICES[@]}" web:5173; do n=${e%%:*}; alive "$n" && echo "$n up (${e##*:})" || echo "$n down"; done ;;
   logs) tail -f "$RUN/${2:?which service?}.log" ;;
@@ -94,5 +114,5 @@ case "${1:-}" in
     read -r -p "Delete ALL orders, balances and users? Type yes: " answer
     [ "$answer" = yes ] || exit 1
     down; $COMPOSE down -v ;;
-  *) sed -n '2,9p' "$0"; exit 1 ;;
+  *) sed -n '2,10p' "$0"; exit 1 ;;
 esac

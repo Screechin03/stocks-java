@@ -17,10 +17,10 @@ const keepCorners = (shader: { vertexShader: string }) => {
   );
 };
 
-export function useBlocks(max: number, look: THREE.MeshPhysicalMaterialParameters) {
+export function useBlocks(max: number, look: THREE.MeshPhysicalMaterialParameters, detail = 4) {
   const mesh = useMemo(() => {
     const side = 2 * RADIUS + 0.002; // a hair more than a ball, so every vertex knows which corner it belongs to
-    const geometry = new RoundedBoxGeometry(side, side, side, 4, RADIUS);
+    const geometry = new RoundedBoxGeometry(side, side, side, detail, RADIUS);
     geometry.setAttribute('aSize', new THREE.InstancedBufferAttribute(new Float32Array(max * 3), 3));
     const material = new THREE.MeshPhysicalMaterial(look);
     material.onBeforeCompile = keepCorners;
@@ -33,7 +33,7 @@ export function useBlocks(max: number, look: THREE.MeshPhysicalMaterialParameter
     m.count = 0;
     return m;
     // eslint-disable-next-line -- look is a constant at every call site
-  }, [max]);
+  }, [max, detail]);
   useEffect(() => () => {
     mesh.geometry.dispose();
     (mesh.material as THREE.Material).dispose();

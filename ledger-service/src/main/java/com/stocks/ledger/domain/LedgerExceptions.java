@@ -12,6 +12,20 @@ public final class LedgerExceptions {
         }
     }
 
+    /** The trader can't borrow shares, or can't give that many back. Also normal. */
+    public static class ShortNotPossibleException extends RuntimeException {
+        private final String code;
+
+        public ShortNotPossibleException(String code, String message) {
+            super(message);
+            this.code = code;
+        }
+
+        public String code() {
+            return code;
+        }
+    }
+
     /** The order service gave up on this order before its hold arrived. The hold must not be placed any more. */
     public static class HoldVoidedException extends RuntimeException {
         public HoldVoidedException(long orderId) {

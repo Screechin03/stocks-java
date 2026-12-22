@@ -1,6 +1,7 @@
 package com.stocks.order.persistence;
 
 import com.stocks.contracts.OrderType;
+import com.stocks.contracts.Purpose;
 import com.stocks.contracts.Side;
 import com.stocks.order.domain.OrderRecord;
 import com.stocks.order.domain.OrderStatus;
@@ -32,6 +33,9 @@ public class OrderEntity {
 
     @Enumerated(EnumType.STRING) // store "BUY", not 0. ORDINAL breaks silently if someone reorders the enum.
     private Side side;
+
+    @Enumerated(EnumType.STRING)
+    private Purpose purpose;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "order_type")
@@ -67,6 +71,7 @@ public class OrderEntity {
         e.traderId = r.traderId();
         e.symbol = r.symbol();
         e.side = r.side();
+        e.purpose = r.purpose();
         e.type = r.type();
         e.pricePaise = r.pricePaise();
         e.quantity = r.quantity();
@@ -85,7 +90,7 @@ public class OrderEntity {
     }
 
     OrderRecord toRecord() {
-        return new OrderRecord(id, traderId, symbol, side, type, pricePaise, quantity, filledQuantity, status,
+        return new OrderRecord(id, traderId, symbol, side, purpose, type, pricePaise, quantity, filledQuantity, status,
                 rejectReason, lastSequence, createdAt, updatedAt);
     }
 }

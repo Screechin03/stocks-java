@@ -73,13 +73,19 @@ public class InMemoryOrderStore implements OrderStore {
     }
 
     @Override
+    public List<OrderRecord> findAliveBetween(String traderId, String symbol, Instant from, Instant to) {
+        return findRecent(traderId).stream().filter(o -> o.symbol().equals(symbol) && !o.createdAt().isAfter(to)
+                && (o.isActive() || !o.updatedAt().isBefore(from))).toList();
+    }
+
+    @Override
     public List<OrderRecord> findActive(String traderId, String symbol) {
         return findRecent(traderId).stream().filter(o -> o.symbol().equals(symbol) && o.isActive()).toList();
     }
 
     @Override
-    public Optional<OrderRecord> update(long id, UnaryOperator<OrderRecord> change) {
-        return Optional.ofNullable(orders.computeIfPresent(id, (k, current) -> change.apply(current)));
+    public void update(Map<Long, UnaryOperator<OrderRecord>> changes) {
+        changes.forEach((id, change) -> orders.computeIfPresent(id, (k, current) -> change.apply(current)));
     }
 
     public void save(OrderRecord order) {

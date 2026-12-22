@@ -36,3 +36,28 @@ CREATE TABLE IF NOT EXISTS history.trading_days (
     day     date,
     PRIMARY KEY ((trader, scope), day)
 ) WITH CLUSTERING ORDER BY (day DESC);
+;
+
+-- THE TIME MACHINE. The past of the order book is already stored: it is the "orders" log in Kafka. These tables only
+-- make it quick to get to a moment in it.
+--
+-- A checkpoint = the whole engine of one log (Kafka partition) just before the command at next_offset. The question is
+-- always "the newest checkpoint at or before this offset", so next_offset is the clustering key, newest first.
+--
+-- format: when EngineState changes its meaning, we simply start again in new partitions and read the log once more.
+-- part:   next_offset / 1 000 000. Keeps a Cassandra partition at ~10 MB, for the same reason as "day" above.
+CREATE TABLE IF NOT EXISTS history.checkpoints (
+    log          int,
+    format       int,
+    part         bigint,
+    next_offset  bigint,
+    state        blob,
+    PRIMARY KEY ((log, format, part), next_offset)
+) WITH CLUSTERING ORDER BY (next_offset DESC);
+
+-- In which log is a stock, and since when does it exist?
+CREATE TABLE IF NOT EXISTS history.markets (
+    symbol  text PRIMARY KEY,
+    log     int,
+    since   timestamp
+)

@@ -6,6 +6,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.TreeMap;
 
@@ -164,6 +165,9 @@ public final class OrderBook {
     public List<PriceLevel> bidLevels(int depth) { return levels(bids, depth); }
 
     public List<PriceLevel> askLevels(int depth) { return levels(asks, depth); }
+
+    /** One resting order, if it is still in the book. */
+    public Optional<Order> resting(long orderId) { return Optional.ofNullable(ordersById.get(orderId)); }
 
     public int restingOrderCount() { return ordersById.size(); }
 

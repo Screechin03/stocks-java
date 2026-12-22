@@ -43,9 +43,17 @@ public class HttpLedgerClient implements LedgerClient {
         return guarded(() -> http.post().uri("/api/holds").body(request).exchange((req, res) -> {
             int status = res.getStatusCode().value();
             if (status == 200 || status == 201) return HoldOutcome.HELD;
-            if (status == 422) return HoldOutcome.INSUFFICIENT_FUNDS;
+            if (status == 422) return refusal(res.bodyTo(Refusal.class));
             throw new LedgerUnavailableException("ledger answered HTTP " + status, null);
         }));
+    }
+
+    /** The only part of the ledger's error body that is meant for programs. */
+    private record Refusal(String code) {
+    }
+
+    private static HoldOutcome refusal(Refusal body) {
+        return body == null || body.code() == null ? HoldOutcome.INSUFFICIENT_FUNDS : HoldOutcome.valueOf(body.code());
     }
 
     @Override

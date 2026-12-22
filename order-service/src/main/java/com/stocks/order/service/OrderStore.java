@@ -5,6 +5,7 @@ import com.stocks.order.domain.OrderRecord;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.function.UnaryOperator;
 
@@ -51,6 +52,9 @@ public interface OrderStore {
     /** The trader's orders in one symbol that can still trade. */
     List<OrderRecord> findActive(String traderId, String symbol);
 
-    /** Atomically replaces the order with change(order). Returns the new value, or empty if the order is unknown. */
-    Optional<OrderRecord> update(long id, UnaryOperator<OrderRecord> change);
+    /** Orders in one stock that could still trade at some moment between the two times. The newest 100. */
+    List<OrderRecord> findAliveBetween(String traderId, String symbol, Instant from, Instant to);
+
+    /** Replaces each order with change(order), all in one transaction. Unknown order IDs are ignored. */
+    void update(Map<Long, UnaryOperator<OrderRecord>> changes);
 }

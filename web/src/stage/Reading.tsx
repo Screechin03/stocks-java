@@ -23,7 +23,7 @@ export function Reading({ view, data, onRead }: Shared & { onRead: (time: number
     };
     const look = (e: PointerEvent) => {
       const v = view.current;
-      if (v.dragging) return set(null);
+      if (v.dragging || v.turning) return set(null);
       const bars = data.current.bars.slice(-v.visibleBars);
       const sight = rayAt(canvas, camera, e.clientX, e.clientY);
       // First the blocks themselves, nearest one wins: a tall block hides the ones behind it, so it's the one you mean.

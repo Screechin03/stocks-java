@@ -1,13 +1,18 @@
 package com.stocks.ledger;
 
+import com.stocks.contracts.EngineEvent;
+import com.stocks.contracts.EngineEvent.OrderState;
+import com.stocks.contracts.EngineEvent.OrderUpdated;
 import com.stocks.contracts.EngineEvent.TradeExecuted;
 import com.stocks.contracts.Side;
 import com.stocks.ledger.domain.Hold;
 import com.stocks.ledger.domain.Journal;
 import com.stocks.ledger.domain.Journal.EntryType;
+import com.stocks.ledger.domain.PastBalances;
 import com.stocks.ledger.domain.Portfolio;
 import com.stocks.ledger.domain.Posting;
 import com.stocks.ledger.domain.LedgerExceptions.HoldVoidedException;
+import com.stocks.ledger.domain.LedgerExceptions.MissingHoldException;
 import com.stocks.ledger.domain.LedgerExceptions.InsufficientFundsException;
 import com.stocks.ledger.domain.LedgerService;
 import com.stocks.ledger.domain.LedgerService.Balance;
@@ -20,12 +25,17 @@ import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.LockSupport;
 import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -46,6 +56,7 @@ class LedgerServiceTest {
     @Autowired Reconciliation reconciliation;
     @Autowired Journal journal;
     @Autowired Portfolio portfolio;
+    @Autowired PastBalances past;
     @Autowired JdbcClient jdbc;
     @Autowired TransactionTemplate tx;
 
@@ -78,6 +89,46 @@ class LedgerServiceTest {
 
     private TradeExecuted trade(String id, long buyOrder, long sellOrder, long price, long qty) {
         return new TradeExecuted("E-" + id, "RELIANCE", 1, id, price, qty, buyOrder, sellOrder, Side.BUY, 0, 0);
+    }
+
+    /** Every balance in the past must be what the portfolio said back then. */
+    @Test
+    void theBooksRememberEveryMoment() {
+        record Seen(Instant at, Portfolio.View view) { }
+        List<Seen> seen = new ArrayList<>();
+        Runnable look = () -> {
+            seen.add(new Seen(databaseTime(), portfolio.of(bob)));
+            LockSupport.parkNanos(5_000_000); // the next change is clearly later
+        };
+        look.run();
+        ledger.deposit(bob, "INR", 1_000_000, "d1-" + run);
+        ledger.deposit(alice, "RELIANCE", 10, "d2-" + run);
+        look.run();
+        long buy = nextOrderId();
+        long sell = nextOrderId();
+        ledger.placeHold(buyHold(buy, bob, 4, 100_000));
+        ledger.placeHold(sellHold(sell, alice, 4));
+        look.run();
+        ledger.settle(trade("T-" + run, buy, sell, 90_000, 3));
+        look.run();
+        ledger.release(buy, 1);
+        look.run();
+
+        for (Seen s : seen) {
+            PastBalances.Moment then = past.of(bob, s.at(), s.at(), 1).getFirst();
+            assertEquals(s.view().cashAvailable(), then.cashAvailable());
+            assertEquals(s.view().cashHeld(), then.cashHeld());
+            assertEquals(s.view().positions().stream().map(p -> new Balance(p.symbol(), p.available(), p.held())).toList(), then.shares());
+        }
+        List<PastBalances.Moment> film = past.of(bob, seen.getFirst().at(), seen.getLast().at(), 30);
+        assertEquals(30, film.size());
+        assertEquals(0, film.getFirst().cashAvailable());
+        assertEquals(1_000_000 - 270_000, film.getLast().cashAvailable());
+        assertEquals(List.of(new Balance("RELIANCE", 3, 0)), film.getLast().shares());
+    }
+
+    private Instant databaseTime() {
+        return jdbc.sql("SELECT UTC_TIMESTAMP(6)").query(LocalDateTime.class).single().toInstant(ZoneOffset.UTC);
     }
 
     @Test
@@ -151,6 +202,8 @@ class LedgerServiceTest {
         assertFalse(ledger.settle(t), "Kafka redelivered it");
 
         assertEquals(2, balance(bob, "RELIANCE").available());
+        assertEquals(new LedgerService.Filled(2, 500_000), ledger.filled(bob, buy));
+        assertEquals(new LedgerService.Filled(0, 0), ledger.filled(alice, buy), "not her order");
     }
 
     @Test
@@ -244,6 +297,55 @@ class LedgerServiceTest {
         });
 
         assertEquals(1_200, balance(carol, "INR").available());
+    }
+
+    /** What the three Kafka threads do, at their worst: the same two traders in every batch, and everything twice. */
+    @Test
+    void batchesSettleInParallelAndDuplicatesInsideThemDoNotCount() throws Exception {
+        int threads = 3, trades = 60;
+        ledger.deposit(alice, "RELIANCE", 10_000, "d1-" + run);
+        ledger.deposit(bob, "INR", 1_000_000_000, "d2-" + run);
+        try (ExecutorService pool = Executors.newFixedThreadPool(threads)) {
+            List<Future<Integer>> results = IntStream.range(0, threads).mapToObj(t -> pool.submit(() -> {
+                List<EngineEvent> events = new ArrayList<>();
+                for (int i = 0; i < trades; i++) {
+                    long sell = nextOrderId();
+                    long buy = nextOrderId();
+                    ledger.placeHold(sellHold(sell, alice, 5));
+                    ledger.placeHold(buyHold(buy, bob, 3, 250_000));
+                    TradeExecuted trade = trade("B-" + t + "-" + i + "-" + run, buy, sell, 240_000, 3);
+                    events.add(trade);
+                    events.add(trade);
+                    events.add(new OrderUpdated("x", "RELIANCE", 1, sell, OrderState.CANCELLED, 0, 2, null));
+                }
+                return ledger.apply(events) + ledger.apply(events); // and Kafka delivers the whole batch again
+            })).toList();
+            for (Future<Integer> r : results) {
+                assertEquals(2 * trades, r.get(), "one settlement and one release each");
+            }
+        }
+        int shares = threads * trades * 3;
+        assertEquals(new Balance("RELIANCE", shares, 0), balance(bob, "RELIANCE"));
+        assertEquals(new Balance("RELIANCE", 10_000 - shares, 0), balance(alice, "RELIANCE"));
+        assertEquals(new Balance("INR", 1_000_000_000 - shares * 240_000L, 0), balance(bob, "INR"));
+        assertTrue(reconciliation.run().ok());
+    }
+
+    @Test
+    void aBatchIsAllOrNothing() {
+        ledger.deposit(alice, "RELIANCE", 10, "d1-" + run);
+        ledger.deposit(bob, "INR", 1_000_000, "d2-" + run);
+        long sell = nextOrderId();
+        long buy = nextOrderId();
+        ledger.placeHold(sellHold(sell, alice, 10));
+        ledger.placeHold(buyHold(buy, bob, 2, 250_000));
+        TradeExecuted good = trade("G-" + run, buy, sell, 250_000, 1);
+        TradeExecuted bad = trade("X-" + run, nextOrderId(), sell, 250_000, 1); // nobody reserved money for this one
+
+        assertThrows(MissingHoldException.class, () -> ledger.apply(List.of(good, bad)));
+
+        assertEquals(0, ledger.balances(bob).stream().filter(b -> b.asset().equals("RELIANCE")).count());
+        assertEquals(1, ledger.apply(List.of(good)), "and the good one can still be settled");
     }
 
     @Test

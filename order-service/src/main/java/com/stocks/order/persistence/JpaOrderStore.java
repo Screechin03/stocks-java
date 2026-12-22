@@ -4,9 +4,12 @@ import com.stocks.contracts.MessageCodec;
 import com.stocks.contracts.OrderCommand;
 import com.stocks.contracts.Topics;
 import com.stocks.order.domain.OrderRecord;
+import com.stocks.order.metrics.Traces;
+import com.stocks.order.persistence.OutboxRelay.OutboxFilled;
 import com.stocks.order.domain.OrderStatus;
 import com.stocks.order.service.OrderExceptions.HoldExpiredException;
 import com.stocks.order.service.OrderStore;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -14,6 +17,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.function.UnaryOperator;
 
@@ -36,13 +40,18 @@ public class JpaOrderStore implements OrderStore {
     private final OutboxRepository outbox;
     private final HoldIntentRepository holds;
     private final Clock clock;
+    private final ApplicationEventPublisher events;
+    private final Traces traces;
 
     public JpaOrderStore(OrderJpaRepository orders, OutboxRepository outbox,
-                         HoldIntentRepository holds, Clock clock) {
+                         HoldIntentRepository holds, Clock clock, Traces traces,
+                         ApplicationEventPublisher events) {
         this.orders = orders;
         this.outbox = outbox;
         this.holds = holds;
         this.clock = clock;
+        this.traces = traces;
+        this.events = events;
     }
 
     @Override
@@ -87,13 +96,13 @@ public class JpaOrderStore implements OrderStore {
             throw new HoldExpiredException(order.id());
         }
         orders.save(OrderEntity.from(order));
-        outbox.save(toOutbox(command));
+        queue(command);
     }
 
     @Override
     @Transactional
     public void appendCommand(OrderCommand command) {
-        outbox.save(toOutbox(command));
+        queue(command);
     }
 
     @Override
@@ -115,25 +124,35 @@ public class JpaOrderStore implements OrderStore {
                 .map(OrderEntity::toRecord).toList();
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public List<OrderRecord> findAliveBetween(String traderId, String symbol, Instant from, Instant to) {
+        return orders.findAliveBetween(traderId, symbol, from, to, ACTIVE).stream().map(OrderEntity::toRecord).toList();
+    }
+
     /**
      * Load → change → Hibernate writes the difference at commit ("dirty checking"; no explicit save() call).
      * @Version guards against a concurrent writer: the loser gets an OptimisticLockingFailureException.
+     *
+     * One SELECT for all of them. Calling findById in a loop would be the "N+1 queries" problem. The UPDATEs at the end
+     * travel together too, see hibernate.jdbc.batch_size and rewriteBatchedStatements in application.yml.
      */
     @Override
     @Transactional
-    public Optional<OrderRecord> update(long id, UnaryOperator<OrderRecord> change) {
-        return orders.findById(id).map(entity -> {
+    public void update(Map<Long, UnaryOperator<OrderRecord>> changes) {
+        for (OrderEntity entity : orders.findAllById(changes.keySet())) {
             OrderRecord before = entity.toRecord();
-            OrderRecord after = change.apply(before);
+            OrderRecord after = changes.get(before.id()).apply(before);
             if (!after.equals(before)) {
                 entity.apply(after);
             }
-            return after;
-        });
+        }
     }
 
-    private OutboxMessage toOutbox(OrderCommand command) {
+    private void queue(OrderCommand command) {
         // Key = symbol, exactly as before: the relay preserves it, so per-symbol ordering survives the outbox.
-        return new OutboxMessage(Topics.ORDERS, command.symbol(), MessageCodec.encode(command), clock.instant());
+        outbox.save(new OutboxMessage(Topics.ORDERS, command.symbol(), MessageCodec.encode(command), clock.instant(),
+                command instanceof OrderCommand.NewOrder n ? n.orderId() : null, traces.current()));
+        events.publishEvent(new OutboxFilled()); // wakes the relay, once this transaction has committed
     }
 }

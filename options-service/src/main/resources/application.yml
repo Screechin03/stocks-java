@@ -1,0 +1,37 @@
+spring:
+  application:
+    name: options-service
+  datasource:
+    url: jdbc:mysql://localhost:3306/options
+    username: options
+    password: options
+  mvc:
+    problemdetails:
+      enabled: true
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          jwk-set-uri: http://localhost:8084/.well-known/jwks.json
+          issuer-uri: stocks-auth
+
+server:
+  port: 8089
+  address: 127.0.0.1
+
+exchange:
+  ledger: http://localhost:8083
+  market: http://localhost:8085
+
+options:
+  # what options exist on, and how far apart their strikes are, in paise
+  underlyings: { NIFTY50: 10000 }
+  spot-every-ms: 1000
+  sweep-every-ms: 2000
+  settle-every-ms: 5000
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info

@@ -12,7 +12,9 @@ import com.stocks.order.ledger.LedgerClient;
 import com.stocks.order.service.OrderExceptions.OrderNotCancellableException;
 import com.stocks.order.service.OrderExceptions.OrderNotFoundException;
 import com.stocks.order.service.OrderExceptions.OrderRejectedException;
+import com.stocks.order.metrics.OrderJourney;
 import com.stocks.order.support.InMemoryOrderStore;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -72,7 +74,8 @@ class OrderServiceTest {
         ExchangeProperties props = new ExchangeProperties(Map.of(
                 "RELIANCE", new PriceBand(new BigDecimal("2000.00"), new BigDecimal("3000.00")),
                 "TCS", new PriceBand(new BigDecimal("3000.00"), new BigDecimal("4000.00"))), 5, 1_000, "bot-maker");
-        service = new OrderService(new Instruments(props, new NoListings()), store, ledger, new OrderIdGenerator(CLOCK, store), CLOCK);
+        service = new OrderService(new Instruments(props, new NoListings()), store, ledger, new OrderIdGenerator(CLOCK, store), CLOCK,
+                new OrderJourney(CLOCK, new SimpleMeterRegistry()));
     }
 
     private static PlaceOrderCommand limit(Side side, String symbol, String price, long qty) {
@@ -197,7 +200,7 @@ class OrderServiceTest {
         service.requestCancel("alice", id);
         assertEquals(new CancelOrder(id, "RELIANCE"), store.outbox.getLast());
 
-        store.update(id, o -> o.applyTrade(0, 1, NOW)); // now FILLED
+        store.update(Map.of(id, o -> o.applyTrade(0, 1, NOW))); // now FILLED
         assertThrows(OrderNotCancellableException.class, () -> service.requestCancel("alice", id));
     }
 }

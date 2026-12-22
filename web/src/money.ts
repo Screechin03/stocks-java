@@ -20,10 +20,20 @@ export interface RestingOrder {
   side: 'BUY' | 'SELL';
   price: number;
   remaining: number;
+  /** sells borrowed shares */
+  borrows?: boolean;
 }
 
 /** A stop-loss and/or target: becomes a market order when the price gets there. */
-export interface Stop { id: number; side: 'BUY' | 'SELL'; quantity: number; lower: number | null; upper: number | null }
+export interface Stop {
+  id: number; side: 'BUY' | 'SELL'; quantity: number; lower: number | null; upper: number | null;
+  /** sells borrowed shares, so it doesn't need shares of yours */
+  borrows?: boolean;
+  /** the exchange's buy-back of borrowed shares: it can't be moved */
+  forced?: boolean;
+  /** how its label starts, "Buy back" for example */
+  verb?: string;
+}
 
 export interface WhatIf {
   /** profit or loss compared to now */
@@ -34,7 +44,7 @@ export interface WhatIf {
 }
 
 /**
- * What happens to your position if the price travels from `last` to `target`?
+ * What happens to your position if the price travels from `last` to `target`? `held` is negative for borrowed shares.
  * Shares you keep gain or lose the full move. What is sold on the way leaves at the price where it was sold, so it
  * stops gaining (or losing) there. What is bought on the way joins at its price and travels the rest with you.
  */
@@ -43,7 +53,7 @@ export function whatIf(last: number, target: number, held: number, orders: Resti
   const resting = orders.filter((o) => onTheWay(o.price) && (o.side === 'SELL') === (target > last));
   const fired = stops.flatMap((s): RestingOrder[] => {
     const price = target > last ? s.upper : s.lower;
-    return price !== null && onTheWay(price) ? [{ id: -s.id, side: s.side, price, remaining: s.quantity }] : [];
+    return price !== null && onTheWay(price) ? [{ id: -s.id, side: s.side, price, remaining: s.quantity, borrows: s.borrows }] : [];
   });
   const crossed: RestingOrder[] = [];
   let keep = held;
@@ -54,7 +64,7 @@ export function whatIf(last: number, target: number, held: number, orders: Resti
       bought += o.remaining;
       change += o.remaining * (target - o.price);
     } else {
-      if (o.id < 0 && o.remaining > keep) continue; // a stop can't sell shares that are gone
+      if (o.id < 0 && !o.borrows && o.remaining > keep) continue; // a stop can't sell shares that are gone
       keep -= o.remaining;
       change += o.remaining * (o.price - last);
     }

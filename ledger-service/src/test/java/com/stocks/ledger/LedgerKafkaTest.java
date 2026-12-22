@@ -113,8 +113,15 @@ class LedgerKafkaTest {
 
     @Test
     void eventsThatCannotBeProcessedGoToTheDeadLetterTopic() {
+        ledger.deposit("k-carol", "INFY", 10, "k3");
+        ledger.placeHold(new Hold(601, "k-carol", "INFY", Side.SELL, 0, 10, 10));
+        publish(new OrderUpdated("INFY-8", "INFY", 8, 601, OrderState.OPEN, 10, 0, null));
         // A trade for orders the ledger has never seen: no hold exists, so it can't be settled.
         publish(new TradeExecuted("INFY-9", "INFY", 9, "INFY-ghost", 150_000, 1, 991, 992, Side.BUY, 0, 0));
+        publish(new OrderUpdated("INFY-10", "INFY", 10, 601, OrderState.CANCELLED, 0, 10, null));
+
+        await().atMost(Duration.ofSeconds(20)).untilAsserted(() ->
+                assertEquals(10, available("k-carol", "INFY"), "its neighbours are settled all the same"));
 
         try (Consumer<String, String> dlt = reader("dlt-reader")) {
             dlt.subscribe(List.of(LedgerKafkaConfig.DEAD_LETTERS));

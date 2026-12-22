@@ -4,9 +4,12 @@ import com.stocks.contracts.OrderCommand;
 import com.stocks.contracts.OrderCommand.CancelOrder;
 import com.stocks.contracts.OrderCommand.NewOrder;
 import com.stocks.contracts.OrderType;
+import com.stocks.contracts.Purpose;
 import com.stocks.contracts.Side;
 import com.stocks.order.domain.Instrument;
 import com.stocks.order.domain.OrderRecord;
+import com.stocks.order.metrics.OrderJourney;
+import com.stocks.order.metrics.OrderJourney.Stage;
 import com.stocks.order.ledger.LedgerClient;
 import com.stocks.order.ledger.LedgerClient.HoldOutcome;
 import com.stocks.order.ledger.LedgerClient.HoldRequest;
@@ -18,6 +21,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.time.Clock;
+import java.time.Instant;
 import java.util.List;
 import java.util.function.BiConsumer;
 
@@ -39,14 +43,16 @@ public class OrderService {
     private final LedgerClient ledger;
     private final OrderIdGenerator ids;
     private final Clock clock;
+    private final OrderJourney journey;
 
     public OrderService(Instruments instruments, OrderStore store, LedgerClient ledger,
-                        OrderIdGenerator ids, Clock clock) {
+                        OrderIdGenerator ids, Clock clock, OrderJourney journey) {
         this.instruments = instruments;
         this.store = store;
         this.ledger = ledger;
         this.ids = ids;
         this.clock = clock;
+        this.journey = journey;
     }
 
     /**
@@ -68,26 +74,41 @@ public class OrderService {
         Instrument instrument = instruments.require(cmd.symbol());
         String symbol = instrument.symbol();
         instruments.validQuantity(cmd.quantity());
+        validatePurpose(cmd);
         long pricePaise = validatePrice(cmd, instrument);
 
-        OrderRecord order = OrderRecord.newOrder(orderId, traderId, symbol, cmd.side(), cmd.type(),
+        OrderRecord order = OrderRecord.newOrder(orderId, traderId, symbol, cmd.side(), cmd.purpose(), cmd.type(),
                 pricePaise, cmd.quantity(), clock.instant());
 
         // Step 2: reserve BEFORE the order can reach the engine. The engine never checks balances.
-        long holdPrice = cmd.side() == Side.SELL ? 0
-                : cmd.type() == OrderType.MARKET ? instrument.upper() // worst case a market buy can pay
-                : pricePaise;
+        long holdPrice = switch (cmd.purpose()) {
+            case NORMAL -> cmd.side() == Side.SELL ? 0
+                    : cmd.type() == OrderType.MARKET ? instrument.upper() // worst case a market buy can pay
+                    : pricePaise;
+            case SHORT -> instrument.upper();  // the deposit is a part of the price, and a sell can trade higher than its limit
+            case COVER -> 0;                   // paid from the security that is locked already
+        };
+        long asked = System.nanoTime();
         store.beginHold(order.id());
         HoldOutcome hold = ledger.placeHold(new HoldRequest(order.id(), traderId, symbol, cmd.side(),
-                cmd.quantity(), holdPrice));
-        if (hold == HoldOutcome.INSUFFICIENT_FUNDS) {
+                cmd.purpose(), cmd.quantity(), holdPrice));
+        if (hold != HoldOutcome.HELD) {
             store.forgetHold(order.id());
-            throw new OrderRejectedException(cmd.side() == Side.BUY ? "insufficient funds" : "insufficient shares");
+            throw new OrderRejectedException(switch (hold) {
+                case OWNS_SHARES -> "sell the shares you own first";
+                case NOTHING_TO_BUY_BACK -> "you haven't borrowed that many shares, or they are being bought back already";
+                default -> cmd.side() == Side.BUY || cmd.purpose() == Purpose.SHORT ? "insufficient funds" : "insufficient shares";
+            });
         }
+
+        long reserved = System.nanoTime();
 
         // Step 3: order + its outbox message, atomically.
         save.accept(order,
                 new NewOrder(order.id(), symbol, cmd.side(), cmd.type(), pricePaise, cmd.quantity()));
+        journey.took(Stage.RESERVE, reserved - asked);
+        journey.took(Stage.SAVE, System.nanoTime() - reserved);
+        journey.accepted();
 
         log.info("accepted order {} {} {} {} x{} @{} for {}", order.id(), cmd.side(), cmd.type(), symbol,
                 cmd.quantity(), pricePaise, traderId);
@@ -108,6 +129,10 @@ public class OrderService {
         return store.findActive(traderId, instruments.require(symbol).symbol());
     }
 
+    public List<OrderRecord> aliveBetween(String traderId, String symbol, Instant from, Instant to) {
+        return store.findAliveBetween(traderId, instruments.require(symbol).symbol(), from, to);
+    }
+
     /** Queues a cancel for the engine. The result arrives asynchronously as a CANCELLED event. */
     public OrderRecord requestCancel(String traderId, long orderId) {
         OrderRecord order = get(traderId, orderId);
@@ -116,6 +141,18 @@ public class OrderService {
         }
         store.appendCommand(new CancelOrder(orderId, order.symbol()));
         return order;
+    }
+
+    static void validatePurpose(PlaceOrderCommand cmd) {
+        boolean fits = switch (cmd.purpose()) {
+            case NORMAL -> true;
+            case SHORT -> cmd.side() == Side.SELL;
+            // At any price, so that it's over in a moment. Waiting in the book, it would keep the forced buy-back away.
+            case COVER -> cmd.side() == Side.BUY && cmd.type() == OrderType.MARKET;
+        };
+        if (!fits) {
+            throw new OrderRejectedException("borrowed shares are sold (SHORT), or bought back at the market price (COVER)");
+        }
     }
 
     private long validatePrice(PlaceOrderCommand cmd, Instrument instrument) {

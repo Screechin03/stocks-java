@@ -30,7 +30,7 @@ class GatewayTest {
 
     @DynamicPropertySource
     static void routes(DynamicPropertyRegistry registry) {
-        for (String r : new String[]{"auth", "orders", "ledger", "market", "simulator", "history"}) {
+        for (String r : new String[]{"auth", "orders", "ledger", "market", "simulator", "history", "strategies", "options"}) {
             registry.add("routes." + r, () -> "http://localhost:" + UPSTREAM.getAddress().getPort());
         }
     }

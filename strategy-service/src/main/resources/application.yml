@@ -1,0 +1,38 @@
+spring:
+  application:
+    name: strategy-service
+  datasource:
+    url: jdbc:mysql://localhost:3306/strategies
+    username: strategies
+    password: strategies
+  mvc:
+    problemdetails:
+      enabled: true
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          jwk-set-uri: http://localhost:8084/.well-known/jwks.json
+          issuer-uri: stocks-auth
+
+server:
+  port: 8088
+  address: 127.0.0.1
+
+exchange:
+  orders: http://localhost:8081
+  ledger: http://localhost:8083
+  market: http://localhost:8085
+
+past:
+  url: https://query1.finance.yahoo.com
+  tickers: { RELIANCE: RELIANCE.NS, TCS: TCS.NS, INFY: INFY.NS, HDFCBANK: HDFCBANK.NS }
+
+live:
+  every-ms: 1000
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info

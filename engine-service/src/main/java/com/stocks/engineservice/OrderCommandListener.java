@@ -6,7 +6,11 @@ import com.stocks.contracts.OrderCommand;
 import com.stocks.contracts.Topics;
 import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
+import com.stocks.engineservice.Stopwatch.Postmark;
+import com.stocks.replay.EngineState;
+import com.stocks.replay.PartitionEngine;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.TopicPartition;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -18,6 +22,7 @@ import org.springframework.kafka.listener.ConsumerSeekAware;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
@@ -51,7 +56,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * recognised as the same member and gets them back immediately. Only if it does NOT come back do the 10 s count.
  *
  * EXACTLY-ONCE (Kafka → Kafka): spring.kafka.producer.transaction-id-prefix is set, so each polled BATCH runs in one
- * Kafka transaction: the events we send AND the consumer offset commit succeed or fail together.
+ * Kafka transaction: the events we send AND the consumer offset commit succeed or fail together. Our books are not part of
+ * that transaction. If it fails, StartOver throws them away.
  */
 @Component
 public class OrderCommandListener implements ConsumerSeekAware {
@@ -65,6 +71,7 @@ public class OrderCommandListener implements ConsumerSeekAware {
     private final BookSnapshots snapshots;
     private final EngineStateStore states;
     private final int snapshotEvery;
+    private final Stopwatch stopwatch;
 
     /** One engine per partition. Only the consumer thread that owns the partition touches it. */
     private final Map<Integer, PartitionEngine> engines = new ConcurrentHashMap<>();
@@ -73,26 +80,35 @@ public class OrderCommandListener implements ConsumerSeekAware {
 
     public OrderCommandListener(KafkaTemplate<String, String> kafka, ConsumerFactory<String, String> consumers,
                                 BookSnapshots snapshots, EngineStateStore states,
-                                @Value("${engine.snapshot-every}") int snapshotEvery) {
+                                @Value("${engine.snapshot-every}") int snapshotEvery, Stopwatch stopwatch) {
         this.kafka = kafka;
         this.consumers = consumers;
         this.snapshots = snapshots;
         this.states = states;
         this.snapshotEvery = snapshotEvery;
+        this.stopwatch = stopwatch;
     }
 
     @KafkaListener(id = LISTENER_ID, groupId = "matching-engine", topics = Topics.ORDERS,
             concurrency = "${engine.consumer-threads}", batch = "true",
             properties = {"group.instance.id=${engine.instance-id}", "session.timeout.ms=10000"})
     public void onCommands(List<ConsumerRecord<String, String>> batch) {
+        Instant now = Instant.now();
+        long receivedAt = now.getEpochSecond() * 1_000_000 + now.getNano() / 1_000;
         Map<String, PartitionEngine> touched = new HashMap<>();
         Map<Integer, Long> nextOffsets = new HashMap<>();
         for (ConsumerRecord<String, String> record : batch) {
             PartitionEngine engine = engines.get(record.partition());
+            if (engine == null) {
+                throw new IllegalStateException("no books for partition " + record.partition() + ", they must be rebuilt first");
+            }
             decode(record).ifPresent(command -> {
-                for (EngineEvent event : engine.handle(command)) {
+                long start = System.nanoTime();
+                List<EngineEvent> events = engine.handle(command);
+                Postmark postmark = stopwatch.stamp(record, receivedAt, System.nanoTime() - start);
+                for (EngineEvent event : events) {
                     // Key = symbol: all events for a symbol land in one partition of "executions", in order.
-                    kafka.send(Topics.EXECUTIONS, event.symbol(), MessageCodec.encode(event));
+                    kafka.send(postmark.on(new ProducerRecord<>(Topics.EXECUTIONS, event.symbol(), MessageCodec.encode(event))));
                 }
                 touched.put(command.symbol(), engine);
             });
@@ -159,13 +175,18 @@ public class OrderCommandListener implements ConsumerSeekAware {
         }
     }
 
+    /** After a failed commit, see StartOver. From now on it is impossible to match anything against the wrong books. */
+    void distrust(int partition) {
+        PartitionEngine gone = engines.remove(partition);
+        if (gone != null) {
+            snapshots.removeAll(gone.symbols());
+        }
+    }
+
     @Override
     public void onPartitionsRevoked(Collection<TopicPartition> revoked) {
         for (TopicPartition tp : revoked) {
-            PartitionEngine gone = engines.remove(tp.partition());
-            if (gone != null) {
-                snapshots.removeAll(gone.symbols());
-            }
+            distrust(tp.partition());
             log.info("revoked {}: its books now belong to another consumer", tp);
         }
     }

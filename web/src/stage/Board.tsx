@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { inr, inrShort } from '../money';
+import { glide, listen } from './turn';
 import { BOARD, COLOR, HEIGHT, LINES, TIMES, VISIBLE, ease, leftEdge, tag, xAtPixel, yOf, type Shared } from './view';
 
 const FOV = 30;
@@ -23,33 +24,12 @@ export function Rig({ view, data }: Shared) {
     return () => { scene.environment = null; studio.dispose(); pmrem.dispose(); };
   }, [gl, scene]);
 
-  useEffect(() => { // drag the board to look around it
-    const canvas = gl.domElement;
-    let from: { x: number; y: number; yaw: number; pitch: number } | null = null;
-    const down = (e: PointerEvent) => {
-      from = { x: e.clientX, y: e.clientY, yaw: view.current.wantYaw, pitch: view.current.wantPitch };
-    };
-    const move = (e: PointerEvent) => {
-      if (!from || view.current.dragging) return;
-      const dx = e.clientX - from.x;
-      const dy = e.clientY - from.y;
-      if (Math.abs(dx) + Math.abs(dy) < 4) return;
-      if (data.current.flat) data.current.onTilt();
-      view.current.wantYaw = THREE.MathUtils.clamp(from.yaw - dx * 0.004, -0.75, 0.95);
-      view.current.wantPitch = THREE.MathUtils.clamp(from.pitch + dy * 0.003, -0.1, 0.8);
-    };
-    const up = () => { from = null; };
-    canvas.addEventListener('pointerdown', down);
-    addEventListener('pointermove', move);
-    addEventListener('pointerup', up);
-    addEventListener('pointercancel', up);
-    return () => {
-      canvas.removeEventListener('pointerdown', down);
-      removeEventListener('pointermove', move);
-      removeEventListener('pointerup', up);
-      removeEventListener('pointercancel', up);
-    };
-  }, [gl, view, data]);
+  useEffect(() => listen(gl.domElement, view.current, { // drag the board to look around it
+    yaw: [-0.75, 0.95], pitch: [-0.1, 0.8],
+    speed: () => 0.0035,
+    onTurn: () => { if (data.current.flat) data.current.onTilt(); },
+    busy: () => view.current.dragging,
+  }), [gl, view, data]);
 
   useFrame((_, delta) => {
     const v = view.current;
@@ -101,8 +81,7 @@ export function Rig({ view, data }: Shared) {
     v.last = v.ready ? ease(v.last, last, 14, dt) : last;
     v.ready = true;
 
-    v.yaw = ease(v.yaw, v.wantYaw, 6, dt);
-    v.pitch = ease(v.pitch, v.wantPitch, 6, dt);
+    glide(v, dt);
     const turned = Math.abs(v.yaw) + Math.abs(v.pitch);
     v.deep = Math.min(1, turned / 0.4);
     const centre = v.right - v.width / 2;

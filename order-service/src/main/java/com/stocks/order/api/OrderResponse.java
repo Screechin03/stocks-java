@@ -1,6 +1,7 @@
 package com.stocks.order.api;
 
 import com.stocks.contracts.OrderType;
+import com.stocks.contracts.Purpose;
 import com.stocks.contracts.Side;
 import com.stocks.order.domain.Money;
 import com.stocks.order.domain.OrderRecord;
@@ -14,6 +15,7 @@ public record OrderResponse(
         long id,
         String symbol,
         Side side,
+        Purpose purpose,
         OrderType type,
         BigDecimal price,
         long quantity,
@@ -25,7 +27,7 @@ public record OrderResponse(
 
     static OrderResponse from(OrderRecord o) {
         BigDecimal price = o.type() == OrderType.MARKET ? null : Money.toRupees(o.pricePaise());
-        return new OrderResponse(o.id(), o.symbol(), o.side(), o.type(), price, o.quantity(), o.filledQuantity(),
+        return new OrderResponse(o.id(), o.symbol(), o.side(), o.purpose(), o.type(), price, o.quantity(), o.filledQuantity(),
                 o.status(), o.rejectReason(), o.createdAt(), o.updatedAt());
     }
 }

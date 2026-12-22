@@ -30,7 +30,14 @@ public class KafkaTopicsConfig {
         return TopicBuilder.name(Topics.EXECUTIONS).partitions(Topics.PARTITIONS).replicas(1).build();
     }
 
+    @Bean
+    NewTopic shortsTopic() {
+        return TopicBuilder.name(Topics.SHORTS).partitions(Topics.PARTITIONS).replicas(1).compact().build();
+    }
+
     /**
+     * There must be exactly ONE bean of this type: with two, Spring Boot can't choose, and quietly uses neither.
+     *
      * The database is down? Then every event after this one would fail too, so wait and try the SAME event again, for
      * as long as it takes. Spring's default gives up after 10 quick tries and moves on: a stop-loss would miss its
      * price. Unreadable messages never get here, the listener skips them itself.

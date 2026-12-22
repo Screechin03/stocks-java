@@ -8,6 +8,8 @@ export default defineConfig({
   plugins: [react()],
   server: {
     host: '127.0.0.1',
+    // Vite refuses requests for other host names (DNS rebinding). Allow Cloudflare quick tunnels, for sharing a link.
+    allowedHosts: ['.trycloudflare.com'],
     proxy: {
       '/api': gateway,
       '/auth': gateway,

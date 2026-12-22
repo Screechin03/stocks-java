@@ -85,7 +85,7 @@ function Demo() {
   const gain = SHARES * ((preview ?? last) - paid);
   return (
     <div className="demo">
-      <Stage inset={470} bars={bars} quote={quote} frame={5} average={paid} lean={gain / (SHARES * paid)} gainText={`${signed(gain, inrShort)} if you held ${SHARES}`}
+      <Stage inset={470} bars={bars} quote={quote} frame={5} average={paid} averageLabel="You paid" lean={gain / (SHARES * paid)} gainText={`${signed(gain, inrShort)} if you held ${SHARES}`}
         orders={[]} stops={[]} fills={[]} wire={false} onMoveStop={() => {}} preview={preview} target={null} flat={false} follows={false} onTilt={() => {}}
         status={preview !== null ? `${inrShort(Math.abs(gain))} ${gain >= 0 ? 'better' : 'worse'} off` : tried ? 'Now with your own shares' : 'Drag me'}
         limits={{ min: Math.ceil(instrument.lower * 1.01), max: Math.floor(instrument.upper * 0.99), tick: instrument.tickSize }}

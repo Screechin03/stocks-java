@@ -14,6 +14,8 @@ interface Drag {
 
 const ray = new THREE.Raycaster();
 const wall = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
+/** Where the slider and the clamps are, in front of the board. Measured there, they stay exactly under the pointer. */
+const hand = new THREE.Plane(new THREE.Vector3(0, 0, 1), -1);
 
 /** The line from your eye through the pointer into the scene. */
 export function rayAt(canvas: HTMLCanvasElement, camera: THREE.Camera, x: number, y: number) {
@@ -33,7 +35,7 @@ export function usePriceDrag(view: RefObject<View>, data: RefObject<StageProps>)
     e.stopPropagation();
     const v = view.current;
     const hit = new THREE.Vector3();
-    const heightAt = (x: number, y: number) => onBoard(gl.domElement, camera, x, y, hit)?.y ?? 0;
+    const heightAt = (x: number, y: number) => rayAt(gl.domElement, camera, x, y).intersectPlane(hand, hit)?.y ?? hit.y;
     v.zoom = zoomFor(drag.from, v.last, heightAt(e.clientX, e.clientY), v.span, data.current.follows);
     const priceAt = (x: number, y: number) => {
       const axis = v.zoom ?? v;
@@ -50,6 +52,7 @@ export function usePriceDrag(view: RefObject<View>, data: RefObject<StageProps>)
       return v.held;
     };
     const move = (m: PointerEvent) => {
+      if (m.pointerId !== e.pointerId) return;
       if (!moved && Math.abs(m.clientY - pointer.y) < 2) return; // a click is not a drag
       pointer = { x: m.clientX, y: m.clientY };
       moved = true;
@@ -57,6 +60,7 @@ export function usePriceDrag(view: RefObject<View>, data: RefObject<StageProps>)
     };
     const scroll = setInterval(() => { if (moved) drag.move(at()); }, 50); // the axis may scroll under a still pointer
     const end = (u: PointerEvent) => {
+      if (u.pointerId !== e.pointerId) return;
       clearInterval(scroll);
       removeEventListener('pointermove', move);
       removeEventListener('pointerup', end);

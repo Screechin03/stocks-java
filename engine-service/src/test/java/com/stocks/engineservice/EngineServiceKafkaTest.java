@@ -4,12 +4,14 @@ import com.stocks.contracts.EngineEvent;
 import com.stocks.contracts.EngineEvent.OrderState;
 import com.stocks.contracts.EngineEvent.OrderUpdated;
 import com.stocks.contracts.EngineEvent.TradeExecuted;
+import com.stocks.contracts.EngineTimes;
 import com.stocks.contracts.MessageCodec;
 import com.stocks.contracts.OrderCommand;
 import com.stocks.contracts.OrderCommand.NewOrder;
 import com.stocks.contracts.OrderType;
 import com.stocks.contracts.Side;
 import com.stocks.contracts.Topics;
+import com.stocks.replay.EngineState;
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.RecordsToDelete;
 import org.apache.kafka.clients.consumer.Consumer;
@@ -34,12 +36,15 @@ import org.springframework.kafka.test.EmbeddedKafkaBroker;
 import org.springframework.kafka.test.context.EmbeddedKafka;
 import org.springframework.kafka.test.utils.KafkaTestUtils;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.stream.IntStream;
+import java.util.stream.StreamSupport;
 
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.*;
@@ -118,6 +123,26 @@ class EngineServiceKafkaTest {
     }
 
     @Test
+    void everyEventSaysHowLongItTookAndBelongsToTheSameTrace() {
+        String trace = "4bf92f3577b34da6a3ce929d0e0e4736";
+        NewOrder order = new NewOrder(1, "POSTMARK", Side.SELL, OrderType.LIMIT, 350_000, 10);
+        var record = new ProducerRecord<>(Topics.ORDERS, order.symbol(), MessageCodec.encode(order));
+        record.headers().add("traceparent", ("00-" + trace + "-00f067aa0ba902b7-01").getBytes(StandardCharsets.US_ASCII));
+        producer.send(record);
+
+        ConsumerRecord<String, String> event = await().atMost(Duration.ofSeconds(15)).until(() ->
+                StreamSupport.stream(consumer.poll(Duration.ofMillis(100)).spliterator(), false)
+                        .filter(r -> r.key().equals("POSTMARK")).findFirst(), Optional::isPresent).orElseThrow();
+
+        EngineTimes times = EngineTimes.fromBytes(event.headers().lastHeader(EngineTimes.HEADER).value());
+        assertEquals(System.currentTimeMillis(), times.receivedAtMicros() / 1_000, 15_000);
+        assertTrue(times.handledInNanos() > 0);
+        String next = new String(event.headers().lastHeader("traceparent").value(), StandardCharsets.US_ASCII);
+        assertTrue(next.startsWith("00-" + trace + "-"));
+        assertFalse(next.contains("00f067aa0ba902b7"), "a new span, whose parent is the one we got");
+    }
+
+    @Test
     void badMessagesNeverBlockTheOrdersBehindThem() {
         producer.send(Topics.ORDERS, "INFY", "this is not json");
         send(new NewOrder(10, "INFY", Side.BUY, OrderType.LIMIT, 150_000, 0)); // quantity 0: invalid
@@ -189,6 +214,33 @@ class EngineServiceKafkaTest {
         return consumer.assignment().stream().map(TopicPartition::partition)
                 .filter(p -> states.load(p, Long.MAX_VALUE).map(s -> s.sequences().containsKey(symbol)).orElse(false))
                 .findFirst().orElseThrow();
+    }
+
+    /**
+     * Regression test. The laptop went to sleep in the middle of a Kafka transaction. Kafka gave up on it and "fenced" the
+     * producer, so the commit failed after waking up. The books had changed, the events were gone, and the listener just
+     * went on with the next orders: four orders waited for an answer for ever. Fencing it on purpose has the same effect.
+     */
+    @Test
+    void aFailedCommitNeverLosesEvents() throws Exception {
+        String symbol = "FENCED";
+        send(new NewOrder(200, symbol, Side.SELL, OrderType.LIMIT, 160_000, 5));
+        await().atMost(Duration.ofSeconds(15)).untilAsserted(() -> assertEquals(1, eventsFor(symbol).size()));
+
+        try (Admin admin = Admin.create(Map.of("bootstrap.servers", broker.getBrokersAsString()))) {
+            admin.fenceProducers(IntStream.range(0, 10).mapToObj(i -> "engine-tx-" + i).toList()).all().get();
+        }
+        send(new NewOrder(201, symbol, Side.BUY, OrderType.LIMIT, 160_000, 2)); // its commit will fail
+        Thread.sleep(500);
+        send(new NewOrder(202, symbol, Side.BUY, OrderType.LIMIT, 160_000, 3));
+
+        await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> assertEquals(5, eventsFor(symbol).size()));
+        assertEquals(List.of(1L, 2L, 3L, 4L, 5L), eventsFor(symbol).stream().map(EngineEvent::sequence).toList(),
+                "every event once, in order");
+        assertEquals(List.of(201L, 202L), eventsFor(symbol).stream().filter(TradeExecuted.class::isInstance)
+                .map(e -> ((TradeExecuted) e).buyOrderId()).toList());
+        await().atMost(Duration.ofSeconds(15)).untilAsserted(() ->
+                assertEquals("UP", new EngineHealth(registry).health().getStatus().getCode(), "and it healed itself"));
     }
 
     @Test

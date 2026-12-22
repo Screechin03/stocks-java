@@ -14,7 +14,9 @@ function when(at: string) {
 
 /** Newest first, every trade once, whichever source it came from. */
 export function merge(...sources: Trade[][]): Trade[] {
-  const all = new Map(sources.flat().map((t) => [keyOf(t), t]));
+  // The first source wins: the ledger's copy knows a little more (whether the shares were borrowed).
+  const all = new Map<string, Trade>();
+  for (const t of sources.flat()) if (!all.has(keyOf(t))) all.set(keyOf(t), t);
   return [...all.values()].sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || numberOf(b) - numberOf(a));
 }
 
@@ -33,7 +35,7 @@ export function Trades({ recent, symbol }: { recent: Trade[]; symbol: string }) 
   const scope = onlyThis ? symbol : undefined;
 
   // `recent` is a sliding window. Keep what slides out, or a busy minute would leave a gap in an open list.
-  useEffect(() => setLive((before) => merge(before, recent)), [recent]);
+  useEffect(() => setLive((before) => merge(recent, before)), [recent]);
 
   const load = useCallback(async (before: string | null) => {
     const mine = ++request.current;
@@ -73,7 +75,7 @@ export function Trades({ recent, symbol }: { recent: Trade[]; symbol: string }) 
       <ul>
         {shown.map((t) => (
           <li key={keyOf(t)}>
-            <span>{t.side === 'BUY' ? 'Bought' : 'Sold'} {t.quantity} {t.symbol} at {inr(t.pricePaise)}</span>
+            <span>{t.purpose === 'SHORT' ? 'Borrowed and sold' : t.purpose === 'COVER' ? 'Bought back' : t.side === 'BUY' ? 'Bought' : 'Sold'} {t.quantity} {t.symbol} at {inr(t.pricePaise)}</span>
             <time dateTime={t.at}>{when(t.at)}</time>
           </li>
         ))}

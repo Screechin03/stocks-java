@@ -1,6 +1,7 @@
 package com.stocks.order.domain;
 
 import com.stocks.contracts.OrderType;
+import com.stocks.contracts.Purpose;
 import com.stocks.contracts.Side;
 
 import java.time.Instant;
@@ -18,6 +19,7 @@ public record OrderRecord(
         String traderId,
         String symbol,
         Side side,
+        Purpose purpose,
         OrderType type,
         long pricePaise,
         long quantity,
@@ -30,7 +32,12 @@ public record OrderRecord(
 
     public static OrderRecord newOrder(long id, String traderId, String symbol, Side side, OrderType type,
                                        long pricePaise, long quantity, Instant now) {
-        return new OrderRecord(id, traderId, symbol, side, type, pricePaise, quantity, 0,
+        return newOrder(id, traderId, symbol, side, Purpose.NORMAL, type, pricePaise, quantity, now);
+    }
+
+    public static OrderRecord newOrder(long id, String traderId, String symbol, Side side, Purpose purpose, OrderType type,
+                                       long pricePaise, long quantity, Instant now) {
+        return new OrderRecord(id, traderId, symbol, side, purpose, type, pricePaise, quantity, 0,
                 OrderStatus.PENDING_NEW, null, 0, now, now);
     }
 
@@ -57,7 +64,7 @@ public record OrderRecord(
     }
 
     private OrderRecord with(long filled, OrderStatus next, String reason, long sequence, Instant now) {
-        return new OrderRecord(id, traderId, symbol, side, type, pricePaise, quantity, filled,
+        return new OrderRecord(id, traderId, symbol, side, purpose, type, pricePaise, quantity, filled,
                 next, reason, sequence, createdAt, now);
     }
 }

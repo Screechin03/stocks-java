@@ -1,5 +1,6 @@
 package com.stocks.order.ledger;
 
+import com.stocks.contracts.Purpose;
 import com.stocks.contracts.Side;
 
 /**
@@ -21,12 +22,20 @@ public interface LedgerClient {
      */
     void releaseHold(long orderId);
 
-    /** @param holdPricePaise BUY: price per share to reserve. SELL: ignored (0). */
-    record HoldRequest(long orderId, String owner, String symbol, Side side, long quantity, long holdPricePaise) {
+    /** @param holdPricePaise NORMAL buy or SHORT: the highest price it could trade at. Otherwise ignored (0). */
+    record HoldRequest(long orderId, String owner, String symbol, Side side, Purpose purpose, long quantity, long holdPricePaise) {
+
+        public HoldRequest(long orderId, String owner, String symbol, Side side, long quantity, long holdPricePaise) {
+            this(orderId, owner, symbol, side, Purpose.NORMAL, quantity, holdPricePaise);
+        }
     }
 
     enum HoldOutcome {
-        HELD, INSUFFICIENT_FUNDS
+        HELD, INSUFFICIENT_FUNDS,
+        /** can't borrow shares of something they still own */
+        OWNS_SHARES,
+        /** can't give back more than they borrowed */
+        NOTHING_TO_BUY_BACK
     }
 
     class LedgerUnavailableException extends RuntimeException {

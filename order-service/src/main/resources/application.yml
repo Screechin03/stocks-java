@@ -13,12 +13,22 @@ spring:
     url: jdbc:mysql://localhost:3306/orders
     username: orders
     password: orders
+    hikari:
+      # LITTLE'S LAW: connections in use = transactions per second x seconds each. An order needs 2 transactions here, and
+      # one takes 15 ms, nearly all of it waiting for the disk. 400 orders/s = 800 x 0.015 = 12 for HTTP requests alone.
+      # With the default of 10, a load test showed 185 requests queueing for a connection. Not "the more the better":
+      # each is a thread and memory in MySQL, and behind a busy CPU (instead of a disk) more would only be slower.
+      maximum-pool-size: 32
+      data-source-properties:
+        rewriteBatchedStatements: true   # MySQL's driver sends a batch as ONE message. Without it: one round trip each
   jpa:
     open-in-view: false        # don't keep a DB session open for the whole HTTP request (Boot's default is true!)
     hibernate:
       ddl-auto: validate       # Flyway OWNS the schema; Hibernate only checks that entities match it
     properties:
       hibernate.jdbc.time_zone: UTC
+      hibernate.jdbc.batch_size: 200     # collect this many equal statements before sending them
+      hibernate.order_updates: true      # sort them so that equal ones are next to each other, and locks are taken in id order
   kafka:
     bootstrap-servers: localhost:9092
     producer:
@@ -67,4 +77,16 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,prometheus
+  # Observability. Metrics are always on (reading /actuator/prometheus costs nothing until somebody asks). Traces go
+  # nowhere unless dev.sh sets an endpoint. 1 in 100 requests is traced, plus every request that ASKS for it.
+  tracing:
+    sampling:
+      probability: 0.01
+  otlp:
+    metrics:
+      export:
+        enabled: false      # we let Prometheus fetch the metrics (pull) instead of pushing them
+  observations:
+    enable:
+      tasks: false          # a span for every @Scheduled run, 50 per second, would bury everything else

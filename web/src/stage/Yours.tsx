@@ -25,7 +25,7 @@ export function Cost({ view, data, average }: Shared & { average: number }) {
     film.current.position.set(left + width / 2, (from + to) / 2, 0.02);
     film.current.scale.set(width, Math.max(0.001, Math.abs(to - from)), 1);
     tint.current.opacity = preview !== null || target !== null ? 0.4 : 0.24;
-    tag(v, camera, size, 'paid', shown ? [v.left > -100 ? v.left + 6 : xAtPixel(camera, size.width, 150, from, 0.4), from, 0.4] : null, `You paid ${inr(average)}`);
+    tag(v, camera, size, 'paid', shown ? [v.left > -100 ? v.left + 6 : xAtPixel(camera, size.width, 150, from, 0.4), from, 0.4] : null, `${data.current.averageLabel} ${inr(average)}`);
   });
   return (
     <>

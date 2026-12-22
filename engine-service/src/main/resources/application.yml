@@ -26,6 +26,8 @@ engine:
   instance-id: engine-1
   # Consumer threads in this instance. More than the partition count (3) is pointless: extra threads sit idle.
   consumer-threads: 3
+  # After a failed commit: wait this long, then rebuild the books and continue. See StartOver.
+  restart-pause: 1s
   # A snapshot per this many commands and partition. Smaller = faster restart, more writing. Replaying 5000 takes ~0.1 s.
   snapshot-every: 5000
 
@@ -33,7 +35,19 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,prometheus
   endpoint:
     health:
       show-details: always
+  # Observability. Metrics are always on (reading /actuator/prometheus costs nothing until somebody asks). Traces go
+  # nowhere unless dev.sh sets an endpoint. 1 in 100 requests is traced, plus every request that ASKS for it.
+  tracing:
+    sampling:
+      probability: 0.01
+  otlp:
+    metrics:
+      export:
+        enabled: false      # we let Prometheus fetch the metrics (pull) instead of pushing them
+  observations:
+    enable:
+      tasks: false          # a span for every @Scheduled run, 50 per second, would bury everything else

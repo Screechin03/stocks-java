@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, isActive, type Instrument, type Listing, type Order, type Portfolio, type Trade, type Trigger } from './api';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { api, isActive, type Instrument, type Listing, type Order, type Portfolio, type Trade, type Trigger, type MyOptions } from './api';
+import { shortGain, worth as worthOf } from './borrow';
+import { optionsValue } from './contracts';
 import { Depth } from './Depth';
 import { Follow } from './Follow';
 import { aggregate, base, market, useMarket } from './market';
@@ -17,21 +19,35 @@ const way = (n: number) => (n > 0 ? 'up' : n < 0 ? 'down' : '');
 const toPaise = (rupees: number | null) => (rupees === null ? null : Math.round(rupees * 100));
 const FRESH = 60 * 60 * 1000; // how long a stop that couldn't sell stays on the list
 
+const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+/** What an order or a trigger does, in words: "buy back 30", "borrow and sell 10". */
+const verbOf = (x: { side: 'BUY' | 'SELL'; purpose: Order['purpose'] }) =>
+  x.purpose === 'COVER' ? 'buy back' : x.purpose === 'SHORT' ? 'borrow and sell' : x.side === 'BUY' ? 'buy' : 'sell';
+
 function describe(t: Trigger) {
-  const what = `${t.side === 'BUY' ? 'uy' : 'ell'} ${t.quantity} ${t.symbol}`;
-  const first = t.side === 'BUY' ? 'B' : 'S';
-  if (t.status === 'FAILED') return `Could not ${first.toLowerCase()}${what}: ${t.reason}`;
-  if (t.status === 'FIRED') return `${first}${what}, on its way`;
+  const what = `${verbOf(t)} ${t.quantity} ${t.symbol}`;
+  if (t.status === 'FAILED') return `Could not ${what}: ${t.reason}`;
+  if (t.status === 'FIRED') return `${capital(what)}, on its way`;
   const when = [t.lower !== null && `falls to ${inr(t.lower * 100)}`, t.upper !== null && `rises to ${inr(t.upper * 100)}`].filter(Boolean).join(' or ');
-  return `${first}${what} if it ${when}`;
+  return `${capital(what)} if it ${when}`;
 }
 
-export function Desk({ user, onLeave }: { user: string; onLeave: () => void }) {
+/** The exchange's buy-back of borrowed shares, after it happened. `fills` tell the price it really paid. */
+function forcedNews(t: Trigger, fills: Trade[]) {
+  const mine = fills.filter((f) => f.orderId === t.orderId);
+  const shares = mine.reduce((n, f) => n + f.quantity, 0);
+  const paid = shares ? ` at ${inr(Math.round(mine.reduce((n, f) => n + f.quantity * f.pricePaise, 0) / shares))}` : '';
+  if (t.status === 'FAILED') return `The exchange could not buy back your ${t.quantity} ${t.symbol}: ${t.reason}. It tries again with the next price.`;
+  return `${t.symbol} reached ${inr(t.upper! * 100)}, so the exchange ${t.status === 'DONE' ? 'bought' : 'is buying'} back your ${t.quantity} borrowed shares${paid}.`;
+}
+
+export function Desk({ header }: { header: ReactNode }) {
   const { online, quotes, candles, tape, trails } = useMarket();
   const [instruments, setInstruments] = useState<Instrument[]>([]);
   const [symbol, setSymbol] = useState('RELIANCE');
   const [frame, setFrame] = useState(5);
   const [portfolio, setPortfolio] = useState<Portfolio | null>(null);
+  const [options, setOptions] = useState<MyOptions | null>(null);
   const [orders, setOrders] = useState<Order[]>([]);
   const [triggers, setTriggers] = useState<Trigger[]>([]);
   const [listings, setListings] = useState<Listing[]>([]);
@@ -48,6 +64,7 @@ export function Desk({ user, onLeave }: { user: string; onLeave: () => void }) {
   const seenFills = useRef<Set<string> | null>(null);
 
   const refresh = useCallback(async () => {
+    api.myOptions().then(setOptions, () => {}); // a separate service: when it is away, the rest of the desk still works
     const [p, o, t] = await Promise.all([api.portfolio(), api.orders(), api.triggers()]);
     setPortfolio(p);
     setOrders(o);
@@ -56,10 +73,19 @@ export function Desk({ user, onLeave }: { user: string; onLeave: () => void }) {
     seenFills.current = new Set(p.recentFills.map((f) => f.tradeId + f.side));
     if (fresh.length) {
       const f = fresh[0];
-      const count = fresh.filter((x) => x.orderId === f.orderId).reduce((n, x) => n + x.quantity, 0);
+      const same = fresh.filter((x) => x.orderId === f.orderId);
+      const count = same.reduce((n, x) => n + x.quantity, 0);
+      // A big order can trade at several prices: name their average, not the first one.
+      const at = same.every((x) => x.pricePaise === f.pricePaise) ? `at ${inr(f.pricePaise)}`
+        : `at ${inr(Math.round(same.reduce((n, x) => n + x.quantity * x.pricePaise, 0) / count))} on average`;
       const fired = t.find((x) => x.orderId === f.orderId);
-      const why = !fired ? '' : fired.lower !== null && fired.firedPrice! <= fired.lower ? 'Stop reached. ' : 'Target reached. ';
-      setToast(`${why}${f.side === 'BUY' ? 'Bought' : 'Sold'} ${count} ${f.symbol} at ${inr(f.pricePaise)}`);
+      const low = !!fired && fired.lower !== null && fired.firedPrice! <= fired.lower;
+      // Selling your shares: lower = the stop, higher = the target. Buying back borrowed ones: the other way round.
+      const why = !fired ? '' : fired.purpose === 'COVER' ? (low ? 'Target reached. ' : 'Stop reached. ')
+        : fired.side === 'SELL' ? (low ? 'Stop reached. ' : 'Target reached. ') : 'Price reached. ';
+      const did = { NORMAL: f.side === 'BUY' ? 'Bought' : 'Sold', SHORT: 'Borrowed and sold', COVER: 'Bought back' }[f.purpose ?? 'NORMAL'];
+      setToast(fired?.forced ? `Your limit was reached. The exchange bought back ${count} ${f.symbol} ${at}`
+        : `${why}${did} ${count} ${f.symbol} ${at}`);
     }
   }, []);
 
@@ -149,7 +175,9 @@ export function Desk({ user, onLeave }: { user: string; onLeave: () => void }) {
   const last = quote?.last ?? 0;
   const position = portfolio?.positions.find((p) => p.symbol === symbol);
   const held = position ? position.available + position.held : 0;
-  const average = held ? position!.cost / held : null;
+  const short = portfolio?.shorts.find((s) => s.symbol === symbol);
+  const owed = short?.quantity ?? 0;
+  const average = owed ? short!.proceeds / owed : held ? position!.cost / held : null;
 
   const resting: RestingOrder[] = useMemo(
     () => orders.filter((o) => o.symbol === symbol && isActive(o) && o.price !== null)
@@ -158,7 +186,8 @@ export function Desk({ user, onLeave }: { user: string; onLeave: () => void }) {
   );
   const stops: Stop[] = useMemo(
     () => triggers.filter((t) => t.symbol === symbol && t.status === 'WAITING')
-      .map((t) => ({ id: t.id, side: t.side, quantity: t.quantity, lower: toPaise(t.lower), upper: toPaise(t.upper) })),
+      .map((t) => ({ id: t.id, side: t.side, quantity: t.quantity, lower: toPaise(t.lower), upper: toPaise(t.upper),
+        borrows: t.purpose === 'SHORT', forced: t.forced, verb: t.forced ? 'Exchange buys back' : capital(verbOf(t)) })),
     [triggers, symbol],
   );
   const bars = useMemo(() => aggregate(candles[symbol] ?? [], frame), [candles, symbol, frame]);
@@ -212,24 +241,25 @@ export function Desk({ user, onLeave }: { user: string; onLeave: () => void }) {
     }
   };
 
-  const worth = portfolio
-    ? portfolio.cashAvailable + portfolio.cashHeld
-      + portfolio.positions.reduce((sum, p) => sum + (p.available + p.held) * (quotes[p.symbol]?.last || p.cost / (p.available + p.held)), 0)
-    : START_CASH;
+  const inOptions = optionsValue(options);
+  const worth = portfolio ? worthOf(portfolio, (s) => quotes[s]?.last) + inOptions : START_CASH;
   const sinceStart = Math.round(worth - START_CASH);
-  const idea = preview !== null && last ? whatIf(last, preview, held, resting, stops) : null;
-  const cost = position?.cost ?? 0;
-  const gain = held && last ? Math.round(held * last - cost + (idea?.change ?? 0)) : 0;
+  const exposure = held - owed; // borrowed shares move the other way
+  const idea = preview !== null && last ? whatIf(last, preview, exposure, resting, stops) : null;
+  const basis = owed ? short!.proceeds : position?.cost ?? 0;
+  const gain = !last ? 0 : Math.round((owed ? shortGain(short!, last) : held ? held * last - basis : 0) + (idea?.change ?? 0));
   const open = orders.filter(isActive);
-  const waiting = triggers.filter((t) => t.status === 'WAITING' || t.status === 'FIRED'
-    || (t.status === 'FAILED' && Date.now() - Date.parse(t.updatedAt) < FRESH));
+  const fresh = (t: Trigger) => Date.now() - Date.parse(t.updatedAt) < FRESH;
+  const waiting = triggers.filter((t) => !t.forced && (t.status === 'WAITING' || t.status === 'FIRED' || (t.status === 'FAILED' && fresh(t))));
+  const news = triggers.filter((t) => t.forced && t.status !== 'WAITING' && t.status !== 'CANCELLED' && fresh(t));
+  const guards = new Map(triggers.filter((t) => t.forced && t.status === 'WAITING').map((t) => [t.symbol, t]));
   const gainAll = portfolio?.positions.reduce((sum, p) => sum + (p.available + p.held) * (quotes[p.symbol]?.last ?? 0) - p.cost, 0) ?? 0;
 
   let status = touched ? '' : follows ? 'Try a price' : 'Drag me';
   if (idea) {
     const crossed = idea.crossed.map((o) => `${o.side === 'SELL' ? 'sells' : 'buys'} ${o.remaining} on the way`).join(', ');
     const change = Math.round(idea.change);
-    status = held || crossed
+    status = exposure || crossed
       ? [`${inrShort(Math.abs(change))} ${change >= 0 ? 'better' : 'worse'} off`, crossed].filter(Boolean).join(', ')
       : `You hold no ${symbol} yet`;
     if (limits && preview! >= limits.max) status = `highest price allowed, ${status}`;
@@ -240,9 +270,9 @@ export function Desk({ user, onLeave }: { user: string; onLeave: () => void }) {
 
   return (
     <div className="desk">
-      <header>
-        <h1>Tilt</h1>
-        <nav aria-label="Stocks" ref={list}>
+      {header}
+      <div className="markets">
+        <nav aria-label="Markets" ref={list}>
           {instruments.map((i) => {
             const q = quotes[i.symbol];
             const from = base(q, listings.find((l) => l.symbol === i.symbol)?.previousClose);
@@ -257,23 +287,22 @@ export function Desk({ user, onLeave }: { user: string; onLeave: () => void }) {
           })}
         </nav>
         <button className="add link" onClick={() => setFollowing(true)}>Add an index</button>
-        <div className="who">
-          <span>{user}</span>
-          <button className="link" onClick={onLeave}>Log out</button>
-        </div>
-      </header>
+      </div>
 
       <section className="worth" aria-label="What you are worth">
         <strong>{inr(Math.round(worth))}</strong>
         <p><span className={`chip ${way(sinceStart)}`}>{signed(sinceStart)}</span> since you started</p>
         {portfolio && <p>{inr(portfolio.cashAvailable)} free to spend</p>}
+        {portfolio && portfolio.cashMargin > 0 && <p>{inr(portfolio.cashMargin)} locked for borrowed shares</p>}
+        {inOptions > 0 && <p><a className="link" href="#options">{inr(inOptions)} in options</a></p>}
       </section>
       {instrument && <Today instrument={instrument} listing={listing} quote={quote} />}
 
       <section className="stage" aria-label={`${symbol} market`}>
         {bars.length > 0 && limits ? (
-          <Stage key={symbol} bars={bars} quote={quote} frame={frame} average={average} lean={cost ? gain / cost : 0}
-            gainText={held ? `${signed(gain, inrShort)} since you bought` : `No ${symbol} yet`} orders={resting} stops={stops} fills={fills} wire={wire}
+          <Stage key={symbol} bars={bars} quote={quote} frame={frame} average={average} lean={basis ? gain / basis : 0}
+            averageLabel={owed ? 'You sold at' : 'You paid'}
+            gainText={owed ? `${signed(gain, inrShort)} since you sold` : held ? `${signed(gain, inrShort)} since you bought` : `No ${symbol} yet`} orders={resting} stops={stops} fills={fills} wire={wire}
             preview={preview} target={target} status={status} limits={limits} flat={flat} follows={follows} onTilt={() => setFlat(false)}
             onPreview={setPreview} onRelease={push} onMoveStop={moveStop} />
         ) : (
@@ -305,7 +334,7 @@ export function Desk({ user, onLeave }: { user: string; onLeave: () => void }) {
 
       <aside>
         <Ticket key={symbol} symbol={symbol} last={last} upper={instrument?.upper ?? 0} cash={portfolio?.cashAvailable ?? 0}
-          available={position?.available ?? 0} tick={instrument?.tickSize ?? 5} draft={draft} onPlaced={refresh} />
+          available={position?.available ?? 0} owned={held} short={short} tick={instrument?.tickSize ?? 5} draft={draft} onPlaced={refresh} />
 
         <div className="switch tabs" role="group" aria-label="Show">
           <button aria-pressed={tab === 'yours'} onClick={() => setTab('yours')}>Yours</button>
@@ -335,12 +364,48 @@ export function Desk({ user, onLeave }: { user: string; onLeave: () => void }) {
               <tfoot><tr><th scope="row" colSpan={3}>All together</th><td><span className={`chip ${way(gainAll)}`}>{signed(Math.round(gainAll), inrShort)}</span></td></tr></tfoot>
             )}
           </table>
-        ) : <p className="empty">None yet. Buy a few, then move the price.</p>}
+        ) : <p className="empty">{portfolio?.shorts.length ? 'None of your own.' : 'None yet. Buy a few, then move the price.'}</p>}
         {position && position.available > 0 && (
           <div className="actions">
             <button className="quiet" onClick={() => setDraft({ side: 'SELL', mode: 'now', quantity: position.available })}>Sell all {position.available}</button>
             <button className="quiet" onClick={() => setDraft({ side: 'SELL', mode: 'stop', quantity: position.available })}>Set stop and target</button>
           </div>
+        )}
+
+        {portfolio && (portfolio.shorts.length > 0 || news.length > 0) && (
+          <section aria-label="Borrowed shares">
+            <h2>Borrowed and sold</h2>
+            {portfolio.shorts.length > 0 && (
+              <table>
+                <thead><tr><th>Stock</th><th>Shares</th><th>Sold at</th><th>Gain</th></tr></thead>
+                <tbody>
+                  {portfolio.shorts.map((s) => {
+                    const g = quotes[s.symbol]?.last ? Math.round(shortGain(s, quotes[s.symbol].last)) : 0;
+                    return (
+                      <tr key={s.symbol}>
+                        <th scope="row"><button className="link" onClick={() => setSymbol(s.symbol)}>{s.symbol}</button></th>
+                        <td>{s.quantity}</td>
+                        <td>{inr(s.proceeds / s.quantity)}</td>
+                        <td><span className={`chip ${way(g)}`}>{signed(g, inrShort)}</span></td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
+            {portfolio.shorts.map((s) => (
+              <p key={s.symbol} className="limit">
+                At <b>{inr(guards.get(s.symbol)?.upper ? guards.get(s.symbol)!.upper! * 100 : s.limitPaise)}</b> the exchange buys back your {s.quantity} {s.symbol}, before your {inr(s.collateral)} of security runs out.
+              </p>
+            ))}
+            {news.map((t) => <p key={t.id} className="limit done" role="status">{forcedNews(t, portfolio.recentFills)}</p>)}
+            {short && short.quantity > short.closing && (
+              <div className="actions">
+                <button className="quiet" onClick={() => setDraft({ side: 'BUY', mode: 'now', quantity: short.quantity - short.closing })}>Buy back all {short.quantity - short.closing}</button>
+                <button className="quiet" onClick={() => setDraft({ side: 'BUY', mode: 'stop', quantity: short.quantity - short.closing })}>Set stop and target</button>
+              </div>
+            )}
+          </section>
         )}
 
         <h2>Waiting orders</h2>
@@ -354,7 +419,7 @@ export function Desk({ user, onLeave }: { user: string; onLeave: () => void }) {
             ))}
             {open.map((o) => (
               <li key={o.id}>
-                <span>{o.side === 'BUY' ? 'Buy' : 'Sell'} {o.quantity - o.filledQuantity} {o.symbol} {o.price ? `at ${inr(o.price * 100)}` : 'now'}</span>
+                <span>{capital(verbOf(o))} {o.quantity - o.filledQuantity} {o.symbol} {o.price ? `at ${inr(o.price * 100)}` : 'now'}</span>
                 <button className="link" onClick={() => cancel(o.id)} aria-label={`Cancel order for ${o.symbol}`}>Cancel</button>
               </li>
             ))}

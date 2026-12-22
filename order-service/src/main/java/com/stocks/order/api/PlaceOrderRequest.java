@@ -1,6 +1,7 @@
 package com.stocks.order.api;
 
 import com.stocks.contracts.OrderType;
+import com.stocks.contracts.Purpose;
 import com.stocks.contracts.Side;
 import com.stocks.order.service.PlaceOrderCommand;
 import jakarta.validation.constraints.NotBlank;
@@ -20,11 +21,12 @@ import java.math.BigDecimal;
 public record PlaceOrderRequest(
         @NotBlank @Size(max = 20) String symbol,
         @NotNull Side side,
+        Purpose purpose,            // missing = NORMAL
         @NotNull OrderType type,
         BigDecimal price,
         @Positive long quantity) {
 
     PlaceOrderCommand toCommand() {
-        return new PlaceOrderCommand(symbol, side, type, price, quantity);
+        return new PlaceOrderCommand(symbol, side, type, price, quantity, purpose == null ? Purpose.NORMAL : purpose);
     }
 }

@@ -1,0 +1,98 @@
+{
+  "steps" : [ {
+    "rate" : 100,
+    "accepted" : 100,
+    "refused" : 0,
+    "acceptedP50" : 34.340863,
+    "acceptedP99" : 95.027199,
+    "totalP50" : 45.311,
+    "totalP99" : 125.439,
+    "stages" : {
+      "RESERVE" : [ 16.767, 66.559 ],
+      "SAVE" : [ 7.231, 34.815 ],
+      "LINE_UP" : [ 10.495, 38.911 ],
+      "TRAVEL" : [ 0.947, 2.255 ],
+      "MATCH" : [ 0.022, 0.064 ],
+      "RETURN" : [ 13.823, 44.799 ]
+    },
+    "slowest" : "RESERVE 16.8 ms, RETURN 13.8 ms",
+    "lag" : {
+      "matching-engine" : 4,
+      "order-service" : 6,
+      "ledger" : 9
+    },
+    "keepsUp" : true
+  }, {
+    "rate" : 200,
+    "accepted" : 199,
+    "refused" : 0,
+    "acceptedP50" : 64.684031,
+    "acceptedP99" : 191.758335,
+    "totalP50" : 150.527,
+    "totalP99" : 352.255,
+    "stages" : {
+      "RESERVE" : [ 47.615, 159.743 ],
+      "SAVE" : [ 20.863, 88.063 ],
+      "LINE_UP" : [ 31.487, 137.215 ],
+      "TRAVEL" : [ 1.287, 23.167 ],
+      "MATCH" : [ 0.007, 0.048 ],
+      "RETURN" : [ 51.967, 152.575 ]
+    },
+    "slowest" : "RETURN 52.0 ms, RESERVE 47.6 ms",
+    "lag" : {
+      "matching-engine" : 5,
+      "order-service" : 15,
+      "ledger" : 25
+    },
+    "keepsUp" : true
+  }, {
+    "rate" : 300,
+    "accepted" : 297,
+    "refused" : 0,
+    "acceptedP50" : 114.163711,
+    "acceptedP99" : 387.186687,
+    "totalP50" : 382.975,
+    "totalP99" : 737.279,
+    "stages" : {
+      "RESERVE" : [ 110.591, 280.575 ],
+      "SAVE" : [ 45.055, 150.527 ],
+      "LINE_UP" : [ 62.719, 232.447 ],
+      "TRAVEL" : [ 1.695, 14.463 ],
+      "MATCH" : [ 0.001, 0.022 ],
+      "RETURN" : [ 168.959, 313.343 ]
+    },
+    "slowest" : "RETURN 169.0 ms, RESERVE 110.6 ms",
+    "lag" : {
+      "matching-engine" : 21,
+      "order-service" : 70,
+      "ledger" : 85
+    },
+    "keepsUp" : true
+  }, {
+    "rate" : 400,
+    "accepted" : 388,
+    "refused" : 0,
+    "acceptedP50" : 153.092095,
+    "acceptedP99" : 990.380031,
+    "totalP50" : 1073.151,
+    "totalP99" : 2056.191,
+    "stages" : {
+      "RESERVE" : [ 201.727, 712.703 ],
+      "SAVE" : [ 168.959, 581.631 ],
+      "LINE_UP" : [ 160.767, 511.999 ],
+      "TRAVEL" : [ 3.519, 10.175 ],
+      "MATCH" : [ 0.0, 0.016 ],
+      "RETURN" : [ 684.031, 1548.287 ]
+    },
+    "slowest" : "RETURN 684.0 ms, RESERVE 201.7 ms",
+    "lag" : {
+      "matching-engine" : 2,
+      "order-service" : 870,
+      "ledger" : 200
+    },
+    "keepsUp" : false
+  } ],
+  "booksOk" : true,
+  "best" : 297,
+  "at" : "2026-12-19T17:49:31.750133Z"
+}

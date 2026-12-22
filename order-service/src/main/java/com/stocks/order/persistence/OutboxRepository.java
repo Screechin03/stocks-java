@@ -1,5 +1,6 @@
 package com.stocks.order.persistence;
 
+import org.springframework.data.domain.Limit;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -12,9 +13,9 @@ interface OutboxRepository extends JpaRepository<OutboxMessage, Long> {
 
     /**
      * A "derived query": Spring parses the METHOD NAME into SQL:
-     *   SELECT * FROM outbox WHERE published_at IS NULL ORDER BY id ASC LIMIT 200
+     *   SELECT * FROM outbox WHERE published_at IS NULL ORDER BY id ASC LIMIT ?
      */
-    List<OutboxMessage> findTop200ByPublishedAtIsNullOrderByIdAsc();
+    List<OutboxMessage> findByPublishedAtIsNullOrderByIdAsc(Limit limit);
 
     /** One UPDATE for the whole batch, instead of loading and saving every entity. */
     @Transactional

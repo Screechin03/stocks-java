@@ -1,5 +1,6 @@
 package com.stocks.order.api;
 
+import com.stocks.contracts.Purpose;
 import com.stocks.contracts.Side;
 import com.stocks.order.domain.Money;
 import com.stocks.order.domain.Trigger;
@@ -37,19 +38,19 @@ public class TriggerController {
         this.triggers = triggers;
     }
 
-    public record NewTrigger(@NotBlank @Size(max = 20) String symbol, @NotNull Side side, @Positive long quantity,
+    public record NewTrigger(@NotBlank @Size(max = 20) String symbol, @NotNull Side side, Purpose purpose, @Positive long quantity,
                              BigDecimal lower, BigDecimal upper) {
     }
 
     public record ChangedTrigger(@Positive long quantity, BigDecimal lower, BigDecimal upper) {
     }
 
-    public record TriggerResponse(long id, String symbol, Side side, long quantity, BigDecimal lower, BigDecimal upper,
+    public record TriggerResponse(long id, String symbol, Side side, Purpose purpose, boolean forced, long quantity, BigDecimal lower, BigDecimal upper,
                                   Trigger.Status status, BigDecimal firedPrice, Long orderId, String reason,
                                   Instant createdAt, Instant updatedAt) {
 
         static TriggerResponse from(Trigger t) {
-            return new TriggerResponse(t.id(), t.symbol(), t.side(), t.quantity(), rupees(t.lowerPaise()),
+            return new TriggerResponse(t.id(), t.symbol(), t.side(), t.purpose(), t.forced(), t.quantity(), rupees(t.lowerPaise()),
                     rupees(t.upperPaise()), t.status(), rupees(t.firedPaise()), t.orderId(), t.reason(), t.createdAt(),
                     t.updatedAt());
         }
@@ -68,7 +69,8 @@ public class TriggerController {
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public TriggerResponse create(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody NewTrigger t) {
-        return TriggerResponse.from(triggers.create(jwt.getSubject(), t.symbol(), t.side(), t.quantity(), t.lower(), t.upper()));
+        return TriggerResponse.from(triggers.create(jwt.getSubject(), t.symbol(), t.side(),
+                t.purpose() == null ? Purpose.NORMAL : t.purpose(), t.quantity(), t.lower(), t.upper()));
     }
 
     /** PUT = "make it look like this". Sending it twice is harmless. */

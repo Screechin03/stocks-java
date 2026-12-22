@@ -72,6 +72,21 @@
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-actuator</artifactId>
     </dependency>
+    <dependency>
+      <!-- Tracing: follows one request through all services. Exports nothing unless an endpoint is set, see dev.sh observe -->
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-opentelemetry</artifactId>
+    </dependency>
+    <dependency>
+      <!-- Metrics for Prometheus on /actuator/prometheus -->
+      <groupId>io.micrometer</groupId>
+      <artifactId>micrometer-registry-prometheus</artifactId>
+    </dependency>
+    <dependency>
+      <!-- Percentiles in fixed memory, for the Speed page -->
+      <groupId>org.hdrhistogram</groupId>
+      <artifactId>HdrHistogram</artifactId>
+    </dependency>
 
     <dependency>
       <groupId>org.springframework.boot</groupId>

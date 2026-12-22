@@ -1,0 +1,14 @@
+# Prometheus PULLS: every 5 seconds it asks each service for its current numbers and stores them as time series.
+# The services don't know it exists, and a dead service shows up by itself (its "up" metric turns 0).
+global:
+  scrape_interval: 5s
+scrape_configs:
+  - job_name: stocks
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: [host.docker.internal:8081]
+        labels: { service: order-service }
+      - targets: [host.docker.internal:8082]
+        labels: { service: engine-service }
+      - targets: [host.docker.internal:8083]
+        labels: { service: ledger-service }

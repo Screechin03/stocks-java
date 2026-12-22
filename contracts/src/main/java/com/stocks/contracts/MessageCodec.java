@@ -31,6 +31,14 @@ public final class MessageCodec {
         return JSON.writeValueAsString(fill);
     }
 
+    public static String encode(ShortChanged change) {
+        return JSON.writeValueAsString(change);
+    }
+
+    public static ShortChanged decodeShort(String json) {
+        return JSON.readValue(json, ShortChanged.class);
+    }
+
     public static FillRecorded decodeFill(String json) {
         return JSON.readValue(json, FillRecorded.class);
     }

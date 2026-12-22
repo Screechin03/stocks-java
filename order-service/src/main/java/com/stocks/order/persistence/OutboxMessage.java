@@ -21,19 +21,27 @@ public class OutboxMessage {
     private String payload;
     private Instant createdAt;
     private Instant publishedAt;
+    private Long newOrderId;
+    private String traceParent;
 
     protected OutboxMessage() {
     }
 
-    OutboxMessage(String topic, String messageKey, String payload, Instant createdAt) {
+    OutboxMessage(String topic, String messageKey, String payload, Instant createdAt, Long newOrderId, String traceParent) {
         this.topic = topic;
         this.messageKey = messageKey;
         this.payload = payload;
         this.createdAt = createdAt;
+        this.newOrderId = newOrderId;
+        this.traceParent = traceParent;
     }
 
     public Long id() { return id; }
     public String topic() { return topic; }
     public String messageKey() { return messageKey; }
     public String payload() { return payload; }
+    public Instant createdAt() { return createdAt; }
+    /** null for a cancel */
+    public Long newOrderId() { return newOrderId; }
+    public String traceParent() { return traceParent; }
 }

@@ -1,0 +1,52 @@
+{
+  "steps" : [ {
+    "rate" : 50,
+    "accepted" : 50,
+    "refused" : 0,
+    "acceptedP50" : 17.268735,
+    "acceptedP99" : 50.724863,
+    "totalP50" : 47.359,
+    "totalP99" : 119.807,
+    "stages" : {
+      "RESERVE" : [ 8.767, 39.679 ],
+      "SAVE" : [ 3.327, 16.319 ],
+      "LINE_UP" : [ 19.583, 46.335 ],
+      "TRAVEL" : [ 0.803, 2.095 ],
+      "MATCH" : [ 0.019, 0.042 ],
+      "RETURN" : [ 14.975, 66.559 ]
+    },
+    "slowest" : "LINE_UP 19.6 ms, RETURN 15.0 ms",
+    "lag" : {
+      "matching-engine" : 3,
+      "order-service" : 7,
+      "ledger" : 4
+    },
+    "keepsUp" : true
+  }, {
+    "rate" : 100,
+    "accepted" : 100,
+    "refused" : 0,
+    "acceptedP50" : 18.726911,
+    "acceptedP99" : 64.946175,
+    "totalP50" : 1769.471,
+    "totalP99" : 2539.519,
+    "stages" : {
+      "RESERVE" : [ 10.559, 35.583 ],
+      "SAVE" : [ 4.223, 16.767 ],
+      "LINE_UP" : [ 19.711, 45.567 ],
+      "TRAVEL" : [ 0.987, 2.719 ],
+      "MATCH" : [ 0.017, 0.078 ],
+      "RETURN" : [ 1736.703, 2506.751 ]
+    },
+    "slowest" : "RETURN 1736.7 ms, LINE_UP 19.7 ms",
+    "lag" : {
+      "matching-engine" : 2,
+      "order-service" : 539,
+      "ledger" : 182
+    },
+    "keepsUp" : false
+  } ],
+  "at" : "2026-12-19T16:56:23.335652Z",
+  "best" : 50,
+  "booksOk" : true
+}

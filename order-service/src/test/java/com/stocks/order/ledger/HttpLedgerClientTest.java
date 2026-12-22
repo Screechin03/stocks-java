@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.web.client.RestClient;
 
 import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -21,6 +22,7 @@ class HttpLedgerClientTest {
 
     private final AtomicInteger requests = new AtomicInteger();
     private volatile int answer = 201;
+    private volatile String problem; // the JSON body of the answer, or none
     private HttpServer server;
     private CircuitBreaker breaker;
     private HttpLedgerClient client;
@@ -31,7 +33,12 @@ class HttpLedgerClientTest {
         server.createContext("/", exchange -> {
             requests.incrementAndGet();
             exchange.getRequestBody().readAllBytes();
-            exchange.sendResponseHeaders(answer, -1);
+            byte[] body = problem == null ? null : problem.getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "application/problem+json");
+            exchange.sendResponseHeaders(answer, body == null ? -1 : body.length);
+            if (body != null) {
+                exchange.getResponseBody().write(body);
+            }
             exchange.close();
         });
         server.start();
@@ -74,6 +81,21 @@ class HttpLedgerClientTest {
         for (int i = 0; i < 30; i++) {
             assertEquals(HoldOutcome.INSUFFICIENT_FUNDS, hold());
         }
+        assertEquals(CircuitBreaker.State.CLOSED, breaker.getState());
+    }
+
+    /** The text of a refusal is for people and may change. Programs go by its code. */
+    @Test
+    void theCodeInTheBodySaysWhyTheLedgerRefused() {
+        answer = 422;
+        problem = "{\"title\":\"Refused\",\"detail\":\"any text\",\"code\":\"OWNS_SHARES\"}";
+        assertEquals(HoldOutcome.OWNS_SHARES, hold());
+
+        problem = "{\"detail\":\"other text\",\"code\":\"NOTHING_TO_BUY_BACK\"}";
+        assertEquals(HoldOutcome.NOTHING_TO_BUY_BACK, hold());
+
+        problem = "{\"detail\":\"an older ledger, without codes\"}";
+        assertEquals(HoldOutcome.INSUFFICIENT_FUNDS, hold());
         assertEquals(CircuitBreaker.State.CLOSED, breaker.getState());
     }
 }

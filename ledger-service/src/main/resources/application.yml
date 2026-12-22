@@ -6,7 +6,9 @@ spring:
     username: ledger
     password: ledger
     hikari:
-      maximum-pool-size: 10   # max concurrent DB connections; each running transaction holds one
+      maximum-pool-size: 24   # max concurrent DB connections; each running transaction holds one. See order-service
+      data-source-properties:
+        rewriteBatchedStatements: true   # MySQL's driver sends a batch as ONE message. Without it: one round trip each
   kafka:
     bootstrap-servers: localhost:9092
     producer:
@@ -37,4 +39,16 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,prometheus
+  # Observability. Metrics are always on (reading /actuator/prometheus costs nothing until somebody asks). Traces go
+  # nowhere unless dev.sh sets an endpoint. 1 in 100 requests is traced, plus every request that ASKS for it.
+  tracing:
+    sampling:
+      probability: 0.01
+  otlp:
+    metrics:
+      export:
+        enabled: false      # we let Prometheus fetch the metrics (pull) instead of pushing them
+  observations:
+    enable:
+      tasks: false          # a span for every @Scheduled run, 50 per second, would bury everything else
