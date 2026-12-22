@@ -9,6 +9,7 @@ import {
 import { Export } from './charts';
 import { rupees } from './csv';
 import { OptionStudy } from './OptionStudy';
+import { notify } from './notify';
 import { Landscape, type Place } from './stage/Landscape';
 
 type View = 'prices' | 'whatif';
@@ -107,6 +108,7 @@ export function Options() {
       setNews(d.status === 'DONE'
         ? `${side === 'BUY' ? 'Bought' : 'Sold'} ${count} at ${inr(d.pricePaise)} each.`
         : 'Sent. The ledger hasn\u2019t confirmed it yet; it will show under Your options in a moment.');
+      notify(d.status === 'DONE' ? `${side === 'BUY' ? 'Bought' : 'Sold'} ${count} ${quote.contract} at ${inr(d.pricePaise)} each.` : `Deal sent for ${count} ${quote.contract}. Waiting for the ledger.`);
       void refreshMine();
     } catch (err) {
       const answer = err instanceof ApiError ? err : null;

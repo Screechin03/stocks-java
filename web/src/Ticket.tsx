@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, type Short } from './api';
 import { depositPerShare, limitFor, purposeOf } from './borrow';
+import { notify } from './notify';
 import { inr, percent, roundTo } from './money';
 
 type Side = 'BUY' | 'SELL';
@@ -77,6 +78,9 @@ export function Ticket({ symbol, last, upper, tick, cash, available, owned, shor
       } else {
         await api.place({ symbol, side, ...why, type: when === 'price' ? 'LIMIT' : 'MARKET', quantity: count, ...(when === 'price' ? { price } : {}) });
       }
+      const what = purpose === 'SHORT' ? 'Short sale' : purpose === 'COVER' ? 'Buy back' : side === 'BUY' ? 'Buy' : 'Sell';
+      notify(when === 'stop' ? `${falls && rises ? 'Stop and target' : falls ? 'Stop' : 'Target'} set for ${count} ${symbol}.`
+        : `${what} order for ${count} ${symbol} sent${when === 'price' ? ` at ₹${price}` : ' at the market price'}.`);
       await onPlaced();
     } catch (err) {
       const said = (err as Error).message;

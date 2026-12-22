@@ -7,6 +7,7 @@ import { Header, usePage } from './Header';
 import { Login } from './Login';
 import { Options } from './Options';
 import { Rewind } from './Rewind';
+import { Notices } from './notify';
 import { Strategies } from './Strategies';
 
 export function App() {
@@ -36,7 +37,8 @@ export function App() {
     );
   }
   const header = <Header user={user.username} onLeave={() => leave()} />;
-  return page === 'trade' ? <Desk header={header} /> : (
+  return <>
+    {page === 'trade' ? <Desk header={header} /> : (
     <div className="pages-shell">
       {header}
       {page === 'options' && <Options />}
@@ -45,5 +47,7 @@ export function App() {
       {page === 'analytics' && <Analytics />}
       {page === 'agents' && <Agents />}
     </div>
-  );
+    )}
+    <Notices />
+  </>;
 }

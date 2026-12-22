@@ -7,6 +7,7 @@ import { mean, perYear, returns, stdev } from '../quant';
 import { bps, clockSeconds, num, pct } from './format';
 import { readJournal, write } from './journal';
 import { useSamples } from './record';
+import { notify } from '../notify';
 import { useMarket } from '../market';
 
 const NORMAL: Dials = { volatility: 1, trendPerMinute: 0, liquidity: 1, spread: 1, activity: 1 };
@@ -120,6 +121,7 @@ export function Lab({ instruments }: { instruments: Instrument[] }) {
   const log = (what: string, kind: 'dials' | 'shock' | 'economy' | 'scenario', data: Record<string, number | string> = {}, on?: string) => {
     write({ kind, symbol: on, data: { ...data, what } });
     setChanges((c) => [{ at: Date.now(), what }, ...c].slice(0, 50));
+    notify(what); // the change also goes to the history below, but the click deserves an answer where you are
   };
   const act = async (work: () => Promise<void>) => {
     setBusy(true);
@@ -134,7 +136,7 @@ export function Lab({ instruments }: { instruments: Instrument[] }) {
   });
   const shock = (percent: number) => act(async () => {
     const s = await api.shock(symbol, percent);
-    log(`${symbol}: news, the price jumps ${percent > 0 ? '+' : '\u2212'}${Math.abs(percent)}% to ${inr(s.target)}`, 'shock', { percent }, symbol);
+    log(`${symbol}: news, the price ${percent > 0 ? 'rises' : 'falls'} ${Math.abs(percent)}% to ${inr(s.target)}`, 'shock', { percent }, symbol);
   });
   const applyEconomy = (e: Economy) => act(async () => {
     const now = await api.setEconomy(e);

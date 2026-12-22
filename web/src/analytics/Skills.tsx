@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, type Skill, type SkillProfile } from '../api';
 import { OVER, STAGES, useRun } from '../agents/run';
+import { notify } from '../notify';
 import { PAGES, type Page } from '../Header';
 
 const day = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short' });
@@ -55,6 +56,7 @@ export function Skills() {
   const drop = async (s: Skill) => {
     try {
       await api.dropSkill(s.id);
+      notify(`Dropped “${s.name}”. The coach can suggest another one.`);
       setOpen(null);
       await load();
     } catch (e) {

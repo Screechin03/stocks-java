@@ -885,3 +885,26 @@ html, body { overflow-x: clip; overscroll-behavior-x: none; }
 @media (max-width: 700px) and (hover: hover) {
   .tabbar a:not([aria-current]):hover, .tabbar button:not([data-current]):not([aria-expanded='true']):hover, .sheet a:not([aria-current]):hover { background: #dde0da; color: var(--ink); }
 }
+
+/* ---------- what a click just did ---------- */
+.notices {
+  position: fixed; z-index: 40; left: 50%; bottom: 24px; display: grid; gap: 8px; width: min(440px, calc(100vw - 32px));
+  transform: translateX(-50%); pointer-events: none;
+}
+.notices p {
+  display: flex; align-items: center; gap: 12px; padding: 10px 8px 10px 16px; border-radius: 12px; background: var(--ink); color: var(--white);
+  font-weight: 550; line-height: 1.35; box-shadow: 0 10px 28px rgb(27 29 28 / .22); pointer-events: auto; text-wrap: pretty;
+  animation: notice-in 260ms cubic-bezier(.22, 1, .36, 1);
+}
+.notices p[data-problem] { background: var(--white); color: var(--alarm); }
+.notices span { flex: 1; min-width: 0; }
+.notices button {
+  flex: none; min-height: 32px; padding: 0 10px; border-radius: 8px; color: inherit; font-size: 13px; opacity: .8;
+  transition: background-color var(--glide), opacity var(--glide);
+}
+@media (hover: hover) { .notices button:hover { opacity: 1; background: rgb(251 251 247 / .14); } }
+@keyframes notice-in { from { opacity: 0; transform: translateY(8px) scale(.98); } }
+@media (max-width: 700px) {
+  .notices { bottom: calc(76px + env(safe-area-inset-bottom)); }
+  .notices button { min-height: 40px; }
+}

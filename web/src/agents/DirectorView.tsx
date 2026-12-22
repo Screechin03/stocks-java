@@ -3,6 +3,7 @@ import { api, ApiError, type Directed, type PlanStep, type RiskReview } from '..
 import { Export, LineChart, type Series } from '../charts';
 import { signedPct } from '../analytics/format';
 import { Log } from './Log';
+import { notify } from '../notify';
 import { OVER, STAGES, useRun } from './run';
 
 const EXAMPLES = [
@@ -100,8 +101,8 @@ export function DirectorView({ ready }: { ready: boolean }) {
             <>
               <p className="note">Running it changes our own shares for everyone trading them, for about {Math.ceil((plan.steps[plan.steps.length - 1].second + 30) / 60)} minutes. Everything goes back to normal afterwards.</p>
               <div className="actions">
-                <button className="primary" disabled={sending} onClick={() => void act(async () => refresh(await api.approve(run.id)))}>Run this plan</button>
-                <button className="quiet" disabled={sending} onClick={() => void act(async () => refresh(await api.reject(run.id)))}>Reject plan</button>
+                <button className="primary" disabled={sending} onClick={() => void act(async () => { refresh(await api.approve(run.id)); notify('Plan approved. It runs now: watch the markets move below.'); })}>Run this plan</button>
+                <button className="quiet" disabled={sending} onClick={() => void act(async () => { refresh(await api.reject(run.id)); notify('Plan rejected. Nothing was changed.'); })}>Reject plan</button>
               </div>
             </>
           )}

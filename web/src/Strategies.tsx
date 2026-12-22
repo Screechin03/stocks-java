@@ -8,6 +8,7 @@ import { useLatest } from './latest';
 import { inr, inrShort, signed } from './money';
 import { beta, drawdown, returns, sharpe, sortino, stdev, sum } from './quant';
 import { allowed, describe, PERIODS, ruleAt, RULES, type Kind, type Spot } from './rules';
+import { notify } from './notify';
 import { Landscape } from './stage/Landscape';
 
 const STEPS = [{ s: 5, label: '5 s' }, { s: 30, label: '30 s' }, { s: 120, label: '2 min' }];
@@ -70,6 +71,7 @@ export function Strategies() {
     setProblem('');
     try {
       await api.startStrategy({ symbol, rule, seconds, budgetPaise });
+      notify(`Your rule is running on ${symbol} with ${inr(budgetPaise)}. It is listed under Trading live.`);
       await refresh();
       running.current?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
     } catch (err) {
@@ -287,6 +289,7 @@ function Live({ s, onStopped }: { s: LiveStrategy; onStopped: () => Promise<void
   const stop = async () => {
     setBusy(true);
     await api.stopStrategy(s.id).catch(() => {}); // already stopped: the list will show it
+    notify(`The rule on ${s.symbol} is stopped. It keeps what it holds.`);
     await onStopped();
     setBusy(false);
   };
