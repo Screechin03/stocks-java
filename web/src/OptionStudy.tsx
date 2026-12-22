@@ -1,4 +1,5 @@
-import type { OptionBoard } from './api';
+import type { OptionBoard, OptionPosition } from './api';
+import { BookRisk } from './BookRisk';
 import { Export, LineChart } from './charts';
 import { iso, rupees } from './csv';
 import { inr, signed } from './money';
@@ -9,8 +10,8 @@ const YEAR = 365 * 24 * 3600 * 1000; // as the options service counts time
  * The same board, read the way an options desk reads it: what the chosen option pays at the end, how volatility
  * changes with the strike (the smile), and the chain of one expiry with put-call parity checked line by line.
  */
-export function OptionStudy({ board, contract, expiry, units, now }: {
-  board: OptionBoard; contract: string | null; expiry: number; units: number; now: Date;
+export function OptionStudy({ board, contract, expiry, units, now, positions }: {
+  board: OptionBoard; contract: string | null; expiry: number; units: number; now: Date; positions: OptionPosition[];
 }) {
   const grid = contract?.endsWith('-P') ? board.puts : board.calls;
   const chosen = contract ? grid[expiry]?.find((q) => q.contract === contract) : undefined;
@@ -44,6 +45,7 @@ export function OptionStudy({ board, contract, expiry, units, now }: {
         <LineChart label="Volatility by strike" height={180} x={board.strikes} xFormat={(v) => inr(v)} format={(v) => `${(v * 100).toFixed(1)}%`}
           series={shown.map((_, i) => ({ name: name(i), tone: i === 0 ? 'ink' as const : 'grey' as const, dash: i === 2, values: board.calls[i].map((q) => q.vol) }))} />
       </div>
+      <BookRisk board={board} positions={positions} example={contract ? { contract, units } : null} now={now} />
       <div className="panel chain">
         <div className="head">
           <h2>The chain, {name(expiry)}</h2>

@@ -19,7 +19,7 @@ export function niceScale(low: number, high: number) {
   return { low: Math.floor(low / nice) * nice, high: Math.ceil(high / nice) * nice };
 }
 
-export interface Series { name: string; values: (number | null)[]; tone: Tone; dash?: boolean; area?: boolean }
+export interface Series { name: string; values: (number | null)[]; tone: Tone; dash?: boolean; area?: boolean; /** name in the legend when several lines share one (a band's two edges) */ key?: string }
 
 interface LineProps {
   x: number[];
@@ -66,7 +66,7 @@ export function LineChart({ x, series, format, xFormat, height = 220, zero, guid
   };
   return (
     <figure className="chart" aria-label={label}>
-      {series.length > 1 && <Legend items={series} />}
+      {series.length > 1 && <Legend items={[...new Map(series.map((s) => [s.key ?? s.name, { ...s, name: s.key ?? s.name }])).values()]} />}
       <div className="frame">
         <div className="axis" aria-hidden="true"><span>{format(high)}</span><span>{format((high + low) / 2)}</span><span>{format(low)}</span></div>
         <div className="plot" style={{ height }} onPointerMove={point} onPointerLeave={() => setAt(null)} aria-hidden="true">
@@ -246,6 +246,7 @@ export function Measures({ items, name }: { items: Measure[]; name: string }) {
   let group = '';
   return (
     <div className="measures">
+      <div className="scroll">
       <table>
         <thead><tr><th>Measure</th><th>Now</th><th>What it tells you</th></tr></thead>
         <tbody>
@@ -260,7 +261,54 @@ export function Measures({ items, name }: { items: Measure[]; name: string }) {
           })}
         </tbody>
       </table>
+      </div>
       <Export name={name} rows={() => [['group', 'measure', 'value', 'meaning'], ...items.map((m) => [m.group ?? '', m.name, m.value, m.means])]} />
     </div>
+  );
+}
+
+export interface Dot { x: number; y: number; tone?: Tone; label?: string; /** named in the tooltip only */ name?: string }
+
+/** Points against two measures, e.g. risk and return. Marked points are drawn on top, larger, and named. */
+export function ScatterChart({ dots, xFormat, yFormat, xName, yName, line, height = 260, label }: {
+  dots: Dot[]; xFormat: (v: number) => string; yFormat: (v: number) => string; xName: string; yName: string;
+  /** a straight line y = a + b x across the chart, e.g. a fitted regression */
+  line?: { a: number; b: number; name: string };
+  height?: number; label: string;
+}) {
+  const [at, setAt] = useState<Dot | null>(null);
+  const finite = dots.filter((d) => Number.isFinite(d.x) && Number.isFinite(d.y));
+  if (finite.length < 3) return <Empty height={height} label={label} />;
+  const xs = niceScale(Math.min(...finite.map((d) => d.x)), Math.max(...finite.map((d) => d.x)));
+  const ys = niceScale(Math.min(...finite.map((d) => d.y)), Math.max(...finite.map((d) => d.y)));
+  const px = (v: number) => ((v - xs.low) / (xs.high - xs.low)) * 100;
+  const py = (v: number) => 100 - ((v - ys.low) / (ys.high - ys.low)) * 100;
+  const marked = finite.filter((d) => d.label);
+  return (
+    <figure className="chart" aria-label={label}>
+      {(marked.length > 0 || line) && <Legend items={[...marked.map((d) => ({ name: d.label!, tone: d.tone ?? 'ink' })), ...(line ? [{ name: line.name, tone: 'grey' as Tone, dash: true }] : [])]} />}
+      <div className="frame">
+        <div className="axis" aria-hidden="true"><span>{yFormat(ys.high)}</span><span>{yName}</span><span>{yFormat(ys.low)}</span></div>
+        <div className="plot scatter" style={{ height }} aria-hidden="true" onPointerLeave={() => setAt(null)}
+          onPointerMove={(e) => {
+            const box = e.currentTarget.getBoundingClientRect();
+            const mx = ((e.clientX - box.left) / box.width) * 100;
+            const my = ((e.clientY - box.top) / box.height) * 100;
+            setAt(finite.reduce((a, b) => ((px(b.x) - mx) ** 2 + (py(b.y) - my) ** 2 < (px(a.x) - mx) ** 2 + (py(a.y) - my) ** 2 ? b : a)));
+          }}>
+          <svg viewBox="0 0 100 100" preserveAspectRatio="none">
+            {ys.low < 0 && ys.high > 0 && <line className="zero" x1="0" x2="100" y1={py(0)} y2={py(0)} />}
+            {xs.low < 0 && xs.high > 0 && <line className="zero" y1="0" y2="100" x1={px(0)} x2={px(0)} />}
+            {line && <line className="grey dash" x1="0" x2="100" y1={py(line.a + line.b * xs.low)} y2={py(line.a + line.b * xs.high)} />}
+          </svg>
+          {finite.filter((d) => !d.label).map((d, i) => <b key={i} className={d.tone ?? 'grey'} style={{ left: `${px(d.x)}%`, top: `${py(d.y)}%` }} />)}
+          {marked.map((d) => <b key={d.label} className={`mark ${d.tone ?? 'ink'}`} style={{ left: `${px(d.x)}%`, top: `${py(d.y)}%` }} />)}
+          {at && <p className="tip" style={{ left: `${px(at.x)}%`, top: `calc(${py(at.y)}% + 8px)` }} data-side={px(at.x) > 55 ? 'left' : 'right'}>
+            {(at.label ?? at.name) && <b>{at.label ?? at.name}</b>}<span>{xName} {xFormat(at.x)}</span><span>{yName} {yFormat(at.y)}</span>
+          </p>}
+        </div>
+        <div className="time" aria-hidden="true"><span>{xFormat(xs.low)}</span><span>{xName}</span><span>{xFormat(xs.high)}</span></div>
+      </div>
+    </figure>
   );
 }

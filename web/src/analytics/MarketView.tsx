@@ -9,25 +9,14 @@ import {
   regression, returns, rollSpread, skewness, stdev, valueAtRisk, varianceRatio,
 } from '../quant';
 import { bps, clock, clockSeconds, num, pct } from './format';
+import { aligned, candles } from './data';
+import { Impact } from './Impact';
 import { buckets, useSamples } from './record';
 
 const SIZES = { 5: '5 seconds', 60: '1 minute', 300: '5 minutes' } as const;
 type Size = keyof typeof SIZES;
 const LIMIT = { 5: 720, 60: 420, 300: 84 } as const; // an hour of 5-second candles, 7 hours of the others
 const LAGS = 12;
-
-async function candles(symbol: string, seconds: number, limit: number) {
-  const r = await fetch(`/api/market/${symbol}/candles?seconds=${seconds}&limit=${limit}`).catch(() => null);
-  return r?.ok ? ((await r.json()) as Candle[]) : [];
-}
-
-/** Returns of every market at the same moments, for correlations: only times all of them traded. */
-function aligned(all: Record<string, Candle[]>) {
-  const names = Object.keys(all).filter((s) => all[s].length > 10);
-  const maps = names.map((s) => new Map(all[s].map((c) => [c.time, c.close])));
-  const times = [...(maps[0]?.keys() ?? [])].filter((t) => maps.every((m) => m.has(t))).sort((a, b) => a - b);
-  return { names, returns: maps.map((m) => returns(times.map((t) => m.get(t)!))) };
-}
 
 export function MarketView({ instruments }: { instruments: Instrument[] }) {
   const [symbol, setSymbol] = useState(() => sessionStorage.getItem('analytics.symbol') ?? 'TCS');
@@ -202,6 +191,8 @@ export function MarketView({ instruments }: { instruments: Instrument[] }) {
           </div>
         </div>
       </section>
+
+      {quote && <Impact symbol={symbol} quote={quote} />}
 
       <section className="panel">
         <div className="head">

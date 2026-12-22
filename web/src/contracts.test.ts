@@ -21,8 +21,8 @@ describe('option names', () => {
     expect(whenWords(new Date('2026-12-20T07:30:00Z'), NOW)).toBe('13:00');
     expect(whenWords(new Date('2026-12-22T10:00:00Z'), NOW)).toBe('Tue, 22 Dec, 15:30');
     expect(whenShort(new Date('2026-12-22T10:00:00Z'), NOW)).toBe('22 Dec');
-    expect(timeLeft(new Date('2026-12-20T07:26:00Z'), NOW)).toBe('58 min');
-    expect(timeLeft(new Date('2026-12-20T09:33:00Z'), NOW)).toBe('3 h 5 min');
+    expect(timeLeft(new Date('2026-12-20T07:26:00Z'), NOW)).toBe('58\u00a0min'); // a no-break space: "58" never ends a line alone
+    expect(timeLeft(new Date('2026-12-20T09:33:00Z'), NOW)).toBe('3\u00a0h 5\u00a0min');
     expect(timeLeft(new Date('2026-12-22T10:00:00Z'), NOW)).toBe('2 days 3 h');
     expect(holdingWords('NIFTY50-2612221530-25800-C', 5, NOW)).toBe('5 NIFTY50 25,800 calls ending Tue, 22 Dec, 15:30');
     expect(holdingWords('TCS', 12, NOW)).toBe('12 TCS');

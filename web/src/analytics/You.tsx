@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api, type LiveStrategy, type MyOptions, type Order, type PastBalance, type Trade, type Trigger } from '../api';
-import { BarChart, Export, LineChart, Measures, type Measure } from '../charts';
+import { BarChart, Export, LineChart, Measures, ScatterChart, type Measure } from '../charts';
 import { iso, rupees } from '../csv';
 import type { Candle } from '../market';
 import { inr, signed } from '../money';
 import {
-  drawdown, mean, perYear, returns, roundTrips, scorecard, sharpe, sortino, stdev, sum, valueAtRisk, type Trip,
+  drawdown, fit, mean, perYear, returns, roundTrips, scorecard, sharpe, sortino, stdev, sum, valueAtRisk,
 } from '../quant';
 import { clock, duration, num, pct, signedPct } from './format';
+import { Skills } from './Skills';
 
 /** How far back to look. frames: moments of your balance; seconds: candle size used to price shares then. */
 const WINDOWS = {
@@ -20,6 +21,8 @@ const INDEX = 'NIFTY50';
 interface Data {
   trades: Trade[]; orders: Order[]; triggers: Trigger[]; options: MyOptions | null; strategies: LiveStrategy[];
   balances: PastBalance[]; prices: Record<string, Candle[]>;
+  /** 5-second candles of the markets you traded: the price when you decided */
+  fine: Record<string, Candle[]>;
 }
 
 async function load(window: Window): Promise<Data> {
@@ -43,7 +46,12 @@ async function load(window: Window): Promise<Data> {
     const r = await fetch(`/api/market/${s}/candles?seconds=${w.seconds}&limit=${limit}`).catch(() => null);
     return [s, r?.ok ? ((await r.json()) as Candle[]) : []] as const;
   })));
-  return { trades, orders, triggers, options, strategies, balances, prices };
+  const traded = [...new Set(trades.map((t) => t.symbol))];
+  const fine = Object.fromEntries(await Promise.all(traded.map(async (s) => {
+    const r = await fetch(`/api/market/${s}/candles?seconds=5&limit=1000`).catch(() => null);
+    return [s, r?.ok ? ((await r.json()) as Candle[]) : []] as const;
+  })));
+  return { trades, orders, triggers, options, strategies, balances, prices, fine };
 }
 
 /** The last close at or before a moment: what a share was worth then. */
@@ -66,26 +74,34 @@ function worth(balances: PastBalance[], prices: Record<string, Candle[]>) {
   });
 }
 
-interface Skill { name: string; done: boolean; how: string }
+/** The last price from a 5-second candle that had ended before a moment: what you saw when you decided. */
+function seenAt(candles: Candle[], ms: number) {
+  let price = NaN;
+  for (const c of candles) {
+    if ((c.time + 5) * 1000 > ms) break;
+    price = c.close;
+  }
+  return price;
+}
 
-function skills(d: Data, trips: Trip[]): Skill[] {
-  const filled = (o: Order) => o.filledQuantity > 0;
-  const card = scorecard(trips);
-  const own = d.triggers.filter((t) => !t.forced);
-  return [
-    { name: 'Buy at the market price', done: d.orders.some((o) => o.type === 'MARKET' && o.side === 'BUY' && filled(o)), how: 'On Trade, buy without setting a price. You pay the best ask, and the spread.' },
-    { name: 'Wait at your own price', done: d.orders.some((o) => o.type === 'LIMIT'), how: 'Set a price below the market. Your order waits in the book: you earn the spread instead of paying it.' },
-    { name: 'Change your mind in time', done: d.orders.some((o) => o.status === 'CANCELLED'), how: 'Cancel an order that is still waiting.' },
-    { name: 'Protect a position with a stop', done: own.length > 0, how: 'Add a stop below what you bought. It sells for you if the price falls there.' },
-    { name: 'Let a stop or target do its job', done: own.some((t) => t.status === 'FIRED' || t.status === 'DONE'), how: 'Leave one waiting until the price reaches it.' },
-    { name: 'Sell short and buy back', done: ['SHORT', 'COVER'].every((p) => d.orders.some((o) => o.purpose === p && filled(o))), how: 'Sell borrowed shares and buy them back. You profit if the price falls, and can lose without limit if it rises.' },
-    { name: 'Trade an option', done: (d.options?.deals.length ?? 0) > 0, how: 'On Options, buy a call or a put. Watch how the Greeks say it will move.' },
-    { name: 'Let a rule trade for you', done: d.strategies.length > 0, how: 'On Strategies, test a rule on the past, then run it live.' },
-    { name: 'Trade three markets', done: new Set(d.trades.map((t) => t.symbol)).size >= 3, how: 'Different markets move differently. Diversifying lowers risk only if they do not move together.' },
-    { name: 'Finish ten round trips', done: trips.length >= 10, how: 'A trip is shares bought and sold again. Ten are the least that say anything about your way of trading.' },
-    { name: 'Win more than you lose over ten trips', done: trips.length >= 10 && card.profitFactor > 1, how: 'All wins divided by all losses above 1. Many small losses are fine if the wins are bigger.' },
-    { name: 'Keep every loss under 2%', done: trips.length >= 5 && trips.every((t) => t.gain > -0.02), how: 'Over at least five trips. Small losses are what keep traders in the game.' },
-  ];
+/**
+ * Implementation shortfall (Perold, 1988): what you paid against the price when you decided, per order.
+ * Positive = it cost you. Covers the last ~80 minutes, as far back as 5-second candles go.
+ */
+function shortfall(d: Data) {
+  const byOrder = new Map<number, Trade[]>();
+  for (const t of d.trades) byOrder.set(t.orderId, [...(byOrder.get(t.orderId) ?? []), t]);
+  return [...byOrder.entries()].flatMap(([id, fills]) => {
+    const order = d.orders.find((o) => o.id === id);
+    if (!order) return [];
+    const arrival = seenAt(d.fine[order.symbol] ?? [], Date.parse(order.createdAt));
+    if (!Number.isFinite(arrival)) return [];
+    const shares = sum(fills.map((f) => f.quantity));
+    const average = sum(fills.map((f) => f.quantity * f.pricePaise)) / shares;
+    const sign = order.side === 'BUY' ? 1 : -1;
+    const cost = (sign * (average - arrival)) / arrival;
+    return [{ id, symbol: order.symbol, side: order.side, type: order.type, at: Date.parse(order.createdAt), arrival, average, shares, cost, money: cost * arrival * shares }];
+  }).sort((a, b) => a.at - b.at);
 }
 
 export function You() {
@@ -112,7 +128,9 @@ export function You() {
     const r = returns(values);
     const index = curve.map((c) => priceAt(data.prices[INDEX] ?? [], c.at));
     const yearly = perYear(WINDOWS[window].ms / 1000 / WINDOWS[window].frames);
-    return { trips, card: scorecard(trips), curve, values, r, index, yearly, dd: drawdown(values), skills: skills(data, trips) };
+    const ri = returns(index);
+    const factor = r.length >= 10 && r.length === ri.length ? fit(ri, r) : null;
+    return { trips, card: scorecard(trips), curve, values, r, ri, factor, index, yearly, dd: drawdown(values), orders: shortfall(data) };
   }, [data, window]);
 
   if (problem && !data) return <p className="error">Your numbers could not be loaded: {problem}</p>;
@@ -123,7 +141,6 @@ export function You() {
   const change = values.length > 1 ? values.at(-1)! / start - 1 : NaN;
   const indexChange = index.length > 1 ? index.at(-1)! / index[0] - 1 : NaN;
   const risk = valueAtRisk(r);
-  const done = view.skills.filter((s) => s.done).length;
   const bySymbol = [...new Set(trips.map((t) => t.symbol))].map((s) => ({ s, pnl: sum(trips.filter((t) => t.symbol === s).map((t) => t.pnl)) }));
   const lastTrips = trips.slice(-40);
 
@@ -149,21 +166,7 @@ export function You() {
 
   return (
     <div className="analytics-view">
-      <section className="panel progress">
-        <div className="head">
-          <h2>Your skills <span>{done} of {view.skills.length} practised</span></h2>
-          <meter min={0} max={view.skills.length} value={done} aria-label="Skills practised" />
-        </div>
-        <ul className="skills">
-          {view.skills.map((s) => (
-            <li key={s.name} data-done={s.done || undefined}>
-              <b>{s.name}</b>
-              <span className="chip">{s.done ? 'Done' : 'Not yet'}</span>
-              <p>{s.how}</p>
-            </li>
-          ))}
-        </ul>
-      </section>
+      <Skills />
 
       <section className="panel">
         <div className="head">
@@ -201,6 +204,49 @@ export function You() {
             <BarChart label="Profit by market" signed values={bySymbol.map((b) => b.pnl)} labels={bySymbol.map((b) => b.s)} format={(v) => signed(v, inr)}
               ends={[bySymbol[0].s, bySymbol.at(-1)!.s]} />
           ) : <p className="empty">Nothing finished yet.</p>}
+        </section>
+      </div>
+
+      <div className="pair">
+        <section className="panel">
+          <div className="head">
+            <h2>Your execution</h2>
+            <Export name="shortfall" rows={() => [['time', 'symbol', 'side', 'type', 'shares', 'seen_rupees', 'paid_rupees', 'cost_bp', 'cost_rupees'],
+              ...view.orders.map((o) => [iso(o.at), o.symbol, o.side, o.type, o.shares, rupees(o.arrival), rupees(o.average), o.cost * 1e4, rupees(o.money)])]} />
+          </div>
+          <p>Implementation shortfall: the price you saw when you decided, against what you really paid. Market orders pay the spread and impact; limit orders can even earn.</p>
+          {view.orders.length ? (
+            <>
+              <BarChart label="Shortfall per order" signed values={view.orders.slice(-30).map((o) => -o.cost * 1e4)} format={(v) => (v >= 0 ? `${num(v, 1)} bp earned` : `${num(-v, 1)} bp cost`)}
+                labels={view.orders.slice(-30).map((o) => `${o.side === 'BUY' ? 'Bought' : 'Sold'} ${o.shares} ${o.symbol}, ${o.type === 'MARKET' ? 'at market' : 'at a price'}, ${clock(o.at)}`)} ends={['older', 'newest']} />
+              <p className="note">
+                {(['MARKET', 'LIMIT'] as const).map((type) => {
+                  const list = view.orders.filter((o) => o.type === type);
+                  return list.length ? `${type === 'MARKET' ? 'Market orders' : 'Orders at a price'} cost ${num(mean(list.map((o) => o.cost)) * 1e4, 1)} bp on average (${list.length}). ` : '';
+                })}
+                Above the line is good: you did better than the price you saw.
+              </p>
+            </>
+          ) : <p className="empty">Your orders of the last hour or so appear here, measured against the price when you sent them.</p>}
+        </section>
+        <section className="panel">
+          <h2>Skill or luck</h2>
+          <p>Your returns against the index's, period by period. The slope is your beta, the market risk you carry. What is left, alpha, is your skill, if it is far enough from zero to not be chance.</p>
+          {view.factor ? (
+            <>
+              <ScatterChart label="Your returns against the index" xName="index" yName="you" xFormat={(v) => pct(v, 2)} yFormat={(v) => pct(v, 2)}
+                dots={view.ri.map((x, i) => ({ x, y: view.r[i], tone: 'ink' as const }))}
+                line={{ a: view.factor.intercept, b: view.factor.slope, name: 'Best straight line' }} height={200} />
+              <table>
+                <tbody>
+                  <tr><th scope="row">Beta</th><td>{num(view.factor.slope)}</td><td>95% between {num(view.factor.slopeCi[0])} and {num(view.factor.slopeCi[1])}</td></tr>
+                  <tr><th scope="row">Alpha per day</th><td>{pct(view.factor.intercept * (yearly / 252), 2)}</td><td>95% between {pct(view.factor.interceptCi[0] * (yearly / 252), 2)} and {pct(view.factor.interceptCi[1] * (yearly / 252), 2)}</td></tr>
+                  <tr><th scope="row">t of alpha</th><td>{num(view.factor.tIntercept)}</td><td>{Math.abs(view.factor.tIntercept) >= 2 ? 'Beyond 2: unlikely to be luck.' : 'Below 2: cannot be told from luck yet.'}</td></tr>
+                  <tr><th scope="row">R squared</th><td>{pct(view.factor.r2, 0)}</td><td>How much of your ups and downs the index explains.</td></tr>
+                </tbody>
+              </table>
+            </>
+          ) : <p className="empty">Needs at least 10 moments of your wealth: trade for about ten minutes.</p>}
         </section>
       </div>
 

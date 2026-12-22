@@ -51,10 +51,10 @@ export function whenShort(at: Date, now: Date) {
 export function timeLeft(at: Date, now: Date) {
   const ms = at.getTime() - now.getTime();
   if (ms <= 0) return 'no time';
-  if (ms < HOUR) return `${Math.max(1, Math.floor(ms / 60_000))} min`;
+  if (ms < HOUR) return `${Math.max(1, Math.floor(ms / 60_000))}\u00a0min`;
   if (ms < DAY) {
     const minutes = Math.floor((ms % HOUR) / 60_000);
-    return `${Math.floor(ms / HOUR)} h${minutes ? ` ${minutes} min` : ''}`;
+    return `${Math.floor(ms / HOUR)}\u00a0h${minutes ? ` ${minutes}\u00a0min` : ''}`; // no break inside "2 h"
   }
   const days = Math.floor(ms / DAY);
   const hours = Math.floor((ms % DAY) / HOUR);

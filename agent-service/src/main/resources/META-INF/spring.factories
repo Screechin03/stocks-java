@@ -1,0 +1,1 @@
+org.springframework.boot.EnvironmentPostProcessor=com.stocks.agent.core.NoKeyNoModel

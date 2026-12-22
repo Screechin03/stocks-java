@@ -24,6 +24,7 @@
     <module>history-service</module>
     <module>strategy-service</module>
     <module>options-service</module>
+    <module>agent-service</module>
     <module>simulator</module>
     <module>bench</module>
   </modules>
@@ -40,6 +41,7 @@
     <spring-cloud.version>2026.0.1</spring-cloud.version>
     <resilience4j.version>2.4.0</resilience4j.version>
     <hdrhistogram.version>2.2.2</hdrhistogram.version>
+    <spring-ai.version>2.1.1</spring-ai.version>
     <jmh.version>1.37</jmh.version>
   </properties>
 
@@ -66,6 +68,14 @@
         <groupId>org.springframework.cloud</groupId>
         <artifactId>spring-cloud-dependencies</artifactId>
         <version>${spring-cloud.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+      <!-- Spring AI: one client API over many models (we use Google's Gemini), tools, structured output. 2.x = Boot 4 -->
+      <dependency>
+        <groupId>org.springframework.ai</groupId>
+        <artifactId>spring-ai-bom</artifactId>
+        <version>${spring-ai.version}</version>
         <type>pom</type>
         <scope>import</scope>
       </dependency>

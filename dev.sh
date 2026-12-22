@@ -13,7 +13,7 @@ cd "$(dirname "$0")"
 RUN=.run
 COMPOSE=${COMPOSE:-docker compose}
 # start order = who needs whom: auth first, the bots last
-SERVICES=(auth-service:8084 ledger-service:8083 engine-service:8082 order-service:8081 market-data:8085 history-service:8087 strategy-service:8088 options-service:8089 gateway-service:8080 simulator:8086)
+SERVICES=(auth-service:8084 ledger-service:8083 engine-service:8082 order-service:8081 market-data:8085 history-service:8087 strategy-service:8088 options-service:8089 agent-service:8090 gateway-service:8080 simulator:8086)
 
 java_21() {
   [ -x /usr/libexec/java_home ] && export JAVA_HOME=$(/usr/libexec/java_home -v 21)
@@ -97,7 +97,7 @@ up() {
 }
 
 down() {
-  for entry in web simulator gateway-service options-service strategy-service history-service market-data order-service engine-service ledger-service auth-service; do
+  for entry in web simulator gateway-service agent-service options-service strategy-service history-service market-data order-service engine-service ledger-service auth-service; do
     stop_one "$entry"
   done
   $COMPOSE stop

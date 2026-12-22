@@ -1,0 +1,62 @@
+spring:
+  application:
+    name: agent-service
+  threads:
+    virtual:
+      enabled: true
+  mvc:
+    problemdetails:
+      enabled: true
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          jwk-set-uri: http://localhost:8084/.well-known/jwks.json
+          issuer-uri: stocks-auth
+  http:
+    clients:
+      connect-timeout: 2s
+      read-timeout: 30s   # a backtest over 5 years takes a few seconds
+  ai:
+    google:
+      genai:
+        # From the environment only: never in a file, never in git. Empty = the agents say they need a key.
+        api-key: ${GEMINI_API_KEY:}
+        chat:
+          model: ${GEMINI_MODEL:gemini-3.6-flash}   # override with GEMINI_MODEL if your key has another
+          temperature: 0.3
+        embedding:
+          api-key: ${GEMINI_API_KEY:}
+          text:
+            options:
+              model: ${GEMINI_EMBEDDING_MODEL:gemini-embedding-001}
+              dimensions: 768   # the model can give 3072; 768 keeps the vectors small and the search fast
+    vectorstore:
+      type: none   # the research memory builds its own Cassandra store, lazily (see MemoryConfig)
+  autoconfigure:
+    # Cassandra is optional here: the session is made on first use, so agent-service starts without it.
+    exclude:
+      - org.springframework.boot.cassandra.autoconfigure.CassandraAutoConfiguration
+      - org.springframework.boot.cassandra.autoconfigure.health.CassandraHealthContributorAutoConfiguration
+      - org.springframework.boot.cassandra.autoconfigure.health.CassandraReactiveHealthContributorAutoConfiguration
+
+server:
+  port: 8090
+  address: 127.0.0.1
+
+agents:
+  gateway: http://localhost:8080   # agents act through the front door, with the user's token
+  cassandra:                       # shared by the research memory and the skills profile
+    contact-point: localhost:9042
+    local-datacenter: datacenter1
+    keyspace: agents
+  memory:
+    table: research_memory
+  coach:
+    table: skills
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info

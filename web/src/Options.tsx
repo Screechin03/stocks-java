@@ -201,7 +201,7 @@ export function Options() {
         </form>
       </aside>
 
-      {board && <OptionStudy board={board} contract={name} expiry={at?.y ?? 0} units={valid ? count : 1} now={now} />}
+      {board && <OptionStudy board={board} contract={name} expiry={at?.y ?? 0} units={valid ? count : 1} now={now} positions={mine?.positions ?? []} />}
 
       <Holdings mine={mine} error={mineError} now={now} onSell={sellFromList} onShow={(c) => { const k = parseContract(c)!.kind; setKind(k); setChosen(c); setView('prices'); }} />
     </main>

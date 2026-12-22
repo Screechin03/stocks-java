@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { onExpired, session, type Session } from './api';
+import { Agents } from './Agents';
 import { Analytics } from './Analytics';
 import { Desk } from './Desk';
 import { Header, usePage } from './Header';
@@ -42,6 +43,7 @@ export function App() {
       {page === 'strategies' && <Strategies />}
       {page === 'rewind' && <Rewind />}
       {page === 'analytics' && <Analytics />}
+      {page === 'agents' && <Agents />}
     </div>
   );
 }

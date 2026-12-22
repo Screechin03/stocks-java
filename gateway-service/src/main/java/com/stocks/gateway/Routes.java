@@ -53,6 +53,11 @@ public class Routes {
     }
 
     @Bean
+    RouterFunction<ServerResponse> agents(@Value("${routes.agents}") String target) {
+        return proxy("agents", path("/api/agents/**"), target);
+    }
+
+    @Bean
     RouterFunction<ServerResponse> market(@Value("${routes.market}") String target) {
         return proxy("market", path("/api/market/**"), target);
     }

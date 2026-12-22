@@ -5,7 +5,9 @@ import { iso } from '../csv';
 import { inr } from '../money';
 import { mean, perYear, returns, stdev } from '../quant';
 import { bps, clockSeconds, num, pct } from './format';
+import { readJournal, write } from './journal';
 import { useSamples } from './record';
+import { useMarket } from '../market';
 
 const NORMAL: Dials = { volatility: 1, trendPerMinute: 0, liquidity: 1, spread: 1, activity: 1 };
 const CALM: Economy = { rate: 0.065, fear: 1 };
@@ -31,6 +33,52 @@ const at = (v: number, min: number, max: number) => ({ '--at': `${((v - min) / (
 
 interface Change { at: number; what: string }
 
+/** Which part of the economy each of our own shares belongs to: scenarios hit sectors differently. */
+const SECTOR: Record<string, 'IT' | 'Banks' | 'Energy'> = { TCS: 'IT', INFY: 'IT', HDFCBANK: 'Banks', RELIANCE: 'Energy' };
+interface Scenario {
+  title: string; button: string; story: string; economy: Economy;
+  market: (sector: string | undefined) => { dials: Dials; shock?: number };
+}
+const SCENARIOS: Scenario[] = [
+  {
+    title: 'RBI raises rates by 1%', button: 'Play the RBI rate rise',
+    story: 'Borrowing costs more and future profits are worth less today, so shares fall and fear rises. Banks earn more on loans and fall least.',
+    economy: { rate: 0.075, fear: 1.3 },
+    market: (s) => (s === 'Banks' ? { dials: { ...NORMAL, volatility: 1.3, trendPerMinute: -0.05 }, shock: -0.5 } : { dials: { ...NORMAL, volatility: 1.5, trendPerMinute: -0.3 }, shock: -1.5 }),
+  },
+  {
+    title: 'Inflation surprise', button: 'Play an inflation surprise',
+    story: 'Prices rise faster than expected. Markets expect more rate rises: rates up, swings wider, everything falls together.',
+    economy: { rate: 0.08, fear: 1.6 },
+    market: () => ({ dials: { ...NORMAL, volatility: 2, spread: 1.5, trendPerMinute: -0.4 }, shock: -2 }),
+  },
+  {
+    title: 'Liquidity crunch', button: 'Play a liquidity crunch',
+    story: 'Market makers pull back, as in March 2020. Spreads widen, depth vanishes, small orders move prices a lot. Options get very dear.',
+    economy: { rate: 0.065, fear: 2.2 },
+    market: () => ({ dials: { volatility: 2, trendPerMinute: -0.2, liquidity: 0.3, spread: 4, activity: 0.5 }, shock: -3 }),
+  },
+  {
+    title: 'Rupee falls', button: 'Play a falling rupee',
+    story: 'IT companies earn in dollars and gain. Energy importers pay more for oil and lose. Banks hardly notice.',
+    economy: { rate: 0.065, fear: 1.1 },
+    market: (s) => (s === 'IT' ? { dials: { ...NORMAL, volatility: 1.3, trendPerMinute: 0.5 }, shock: 3 }
+      : s === 'Energy' ? { dials: { ...NORMAL, trendPerMinute: -0.2 }, shock: -1 } : { dials: NORMAL }),
+  },
+  {
+    title: 'Rate cut and recovery', button: 'Play a rate cut',
+    story: 'Money gets cheaper, fear fades and buyers return. A steady rise with deeper books.',
+    economy: { rate: 0.055, fear: 0.8 },
+    market: () => ({ dials: { ...NORMAL, volatility: 0.8, trendPerMinute: 0.3, liquidity: 1.5, activity: 1.5 }, shock: 1.5 }),
+  },
+  {
+    title: 'Back to normal', button: 'Put everything back',
+    story: 'Every dial and the economy as they were made.',
+    economy: CALM,
+    market: () => ({ dials: NORMAL }),
+  },
+];
+
 function atTheMoney(board: OptionBoard) {
   let k = 0;
   board.strikes.forEach((s, i) => { if (Math.abs(s - board.spotPaise) < Math.abs(board.strikes[k] - board.spotPaise)) k = i; });
@@ -52,7 +100,9 @@ export function Lab({ instruments }: { instruments: Instrument[] }) {
   const [board, setBoard] = useState<OptionBoard | null>(null);
   const [problem, setProblem] = useState('');
   const [busy, setBusy] = useState(false);
-  const [changes, setChanges] = useState<Change[]>([]);
+  const [changes, setChanges] = useState<Change[]>(() => readJournal().filter((e) => typeof e.data.what === 'string').map((e) => ({ at: e.at, what: String(e.data.what) })).reverse().slice(0, 50));
+  const [running, setRunning] = useState<{ title: string; at: number; from: Record<string, number> } | null>(null);
+  const { quotes } = useMarket();
   const samples = useSamples(symbol);
 
   useEffect(() => { if (symbol) sessionStorage.setItem('lab.symbol', symbol); }, [symbol]);
@@ -67,7 +117,10 @@ export function Lab({ instruments }: { instruments: Instrument[] }) {
     api.optionBoard().then(setBoard, () => {});
   }, []);
 
-  const log = (what: string) => setChanges((c) => [{ at: Date.now(), what }, ...c].slice(0, 50));
+  const log = (what: string, kind: 'dials' | 'shock' | 'economy' | 'scenario', data: Record<string, number | string> = {}, on?: string) => {
+    write({ kind, symbol: on, data: { ...data, what } });
+    setChanges((c) => [{ at: Date.now(), what }, ...c].slice(0, 50));
+  };
   const act = async (work: () => Promise<void>) => {
     setBusy(true);
     setProblem('');
@@ -77,18 +130,37 @@ export function Lab({ instruments }: { instruments: Instrument[] }) {
     const s = await api.setDials(symbol, d);
     setDials(s.dials);
     setSent(s.dials);
-    log(`${symbol}: ${DIALS.map((x) => `${x.name.toLowerCase()} ${x.show(s.dials[x.key])}`).join(', ')}`);
+    log(`${symbol}: ${DIALS.map((x) => `${x.name.toLowerCase()} ${x.show(s.dials[x.key])}`).join(', ')}`, 'dials', { ...s.dials }, symbol);
   });
   const shock = (percent: number) => act(async () => {
     const s = await api.shock(symbol, percent);
-    log(`${symbol}: news, the price jumps ${percent > 0 ? '+' : '\u2212'}${Math.abs(percent)}% to ${inr(s.target)}`);
+    log(`${symbol}: news, the price jumps ${percent > 0 ? '+' : '\u2212'}${Math.abs(percent)}% to ${inr(s.target)}`, 'shock', { percent }, symbol);
   });
   const applyEconomy = (e: Economy) => act(async () => {
     const now = await api.setEconomy(e);
     setEconomy(now);
     setSentEconomy(now);
     setBoard(await api.optionBoard());
-    log(`Economy: interest rate ${pct(now.rate, 1)}, fear ${num(now.fear, 1)} times`);
+    log(`Economy: interest rate ${pct(now.rate, 1)}, fear ${num(now.fear, 1)} times`, 'economy', { rate: now.rate, fear: now.fear });
+  });
+
+  /** Every one of our markets and the economy at once, each sector its own way. */
+  const play = (sc: Scenario) => act(async () => {
+    const from = Object.fromEntries(ours.map((i) => [i.symbol, quotes[i.symbol]?.last ?? 0]));
+    for (const i of ours) {
+      const { dials: d, shock: jump } = sc.market(SECTOR[i.symbol]);
+      await api.setDials(i.symbol, d);
+      if (jump) await api.shock(i.symbol, jump);
+    }
+    const e = await api.setEconomy(sc.economy);
+    setEconomy(e);
+    setSentEconomy(e);
+    const mineNow = await api.dials(symbol);
+    setDials(mineNow.dials);
+    setSent(mineNow.dials);
+    setBoard(await api.optionBoard());
+    setRunning({ title: sc.title, at: Date.now(), from });
+    log(`Scenario: ${sc.title}`, 'scenario', { title: sc.title });
   });
 
   const live = useMemo(() => {
@@ -108,6 +180,46 @@ export function Lab({ instruments }: { instruments: Instrument[] }) {
 
   return (
     <div className="analytics-view">
+      <section className="panel scenarios">
+        <h2>Economic scenarios</h2>
+        <p>One event, many markets: each scenario changes the economy and every one of our own shares, by sector. Shared with everyone, like the price.</p>
+        <ul>
+          {SCENARIOS.map((sc) => (
+            <li key={sc.title}>
+              <button className="quiet" disabled={busy} onClick={() => void play(sc)}>{sc.button}</button>
+              <p>{sc.story}</p>
+            </li>
+          ))}
+        </ul>
+        {running && (
+          <>
+            <h3>{running.title} <span>since {clockSeconds(running.at)}</span></h3>
+            <div className="scroll">
+              <table>
+                <thead><tr><th>Market</th><th>Sector</th><th>Moved since</th><th>Spread now</th><th>Shares near the price</th></tr></thead>
+                <tbody>
+                  {ours.map((i) => {
+                    const q = quotes[i.symbol];
+                    const bid = q?.bids[0];
+                    const ask = q?.asks[0];
+                    const mid = bid && ask ? (bid.price + ask.price) / 2 : 0;
+                    const depth = q ? [...q.bids.slice(0, 5), ...q.asks.slice(0, 5)].reduce((a, l) => a + l.quantity, 0) : 0;
+                    return (
+                      <tr key={i.symbol}>
+                        <th scope="row">{i.symbol}</th><td>{SECTOR[i.symbol] ?? 'Other'}</td>
+                        <td>{q && running.from[i.symbol] ? `${q.last >= running.from[i.symbol] ? '+' : ''}${pct(q.last / running.from[i.symbol] - 1)}` : 'not yet'}</td>
+                        <td>{mid ? bps(((ask!.price - bid!.price) / mid) * 10_000) : 'not yet'}</td>
+                        <td>{depth || 'not yet'}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+      </section>
+
       <section className="panel dialpanel">
         <div className="head">
           <h2>Market dials</h2>

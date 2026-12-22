@@ -4,13 +4,13 @@ import { shortGain, worth as worthOf } from './borrow';
 import { optionsValue } from './contracts';
 import { Depth } from './Depth';
 import { Follow } from './Follow';
-import { aggregate, base, market, useMarket } from './market';
-import { inr, inrShort, percent, roundTo, signed, whatIf, type RestingOrder, type Stop } from './money';
+import { MarketPicker } from './MarketPicker';
+import { aggregate, market, useMarket } from './market';
+import { inr, inrShort, roundTo, signed, whatIf, type RestingOrder, type Stop } from './money';
 import { Stage } from './stage/Stage';
 import { Ticket, type Draft } from './Ticket';
 import { Today } from './Today';
 import { Trades } from './Trades';
-import { Trail } from './Trail';
 
 const START_CASH = 100_000_000;
 const FRAMES = [{ s: 5, label: '5 s' }, { s: 30, label: '30 s' }, { s: 120, label: '2 min' }];
@@ -132,16 +132,6 @@ export function Desk({ header }: { header: ReactNode }) {
     const again = setInterval(load, 60_000);
     return () => clearInterval(again);
   }, [symbols]);
-
-  const list = useRef<HTMLElement>(null);
-  useEffect(() => { // keep the chosen market in view, without moving the page itself
-    const nav = list.current;
-    const chosen = nav?.querySelector<HTMLElement>('[aria-pressed=true]');
-    if (!nav || !chosen) return;
-    const left = chosen.offsetLeft - nav.offsetLeft;
-    if (left < nav.scrollLeft) nav.scrollLeft = left;
-    else if (left + chosen.offsetWidth + 32 > nav.scrollLeft + nav.clientWidth) nav.scrollLeft = left + chosen.offsetWidth + 32 - nav.clientWidth;
-  }, [symbol, symbols]);
 
   useEffect(() => { // B and S, as in other trading apps
     const onKey = (e: KeyboardEvent) => {
@@ -271,32 +261,19 @@ export function Desk({ header }: { header: ReactNode }) {
   return (
     <div className="desk">
       {header}
-      <div className="markets">
-        <nav aria-label="Markets" ref={list}>
-          {instruments.map((i) => {
-            const q = quotes[i.symbol];
-            const from = base(q, listings.find((l) => l.symbol === i.symbol)?.previousClose);
-            return (
-              <button key={i.symbol} aria-pressed={i.symbol === symbol} onClick={() => setSymbol(i.symbol)}>
-                <b>{i.symbol}</b>
-                <span className={`chip ${q ? way(q.last - from) : ''}`}>{q?.last ? percent(from, q.last) : 'New'}</span>
-                <span className="price">{q?.last ? inr(q.last) : 'Opening…'}</span>
-                <Trail prices={trails[i.symbol] ?? []} last={q?.last ?? 0} />
-              </button>
-            );
-          })}
-        </nav>
-        <button className="add link" onClick={() => setFollowing(true)}>Add an index</button>
+      <div className="top">
+        <MarketPicker instruments={instruments} quotes={quotes} listings={listings} trails={trails} symbol={symbol}
+          onPick={setSymbol} onFollow={() => setFollowing(true)} />
+        {instrument && <Today instrument={instrument} listing={listing} quote={quote} />}
+        <section className="worth" aria-label="What you are worth">
+          <span>You own</span>
+          <strong>{inr(Math.round(worth))}</strong>
+          <p><span className={`chip ${way(sinceStart)}`}>{signed(sinceStart)}</span> since you started</p>
+          {portfolio && <p>{inr(portfolio.cashAvailable)} free to spend</p>}
+          {portfolio && portfolio.cashMargin > 0 && <p>{inr(portfolio.cashMargin)} locked for borrowed shares</p>}
+          {inOptions > 0 && <p><a className="link" href="#options">{inr(inOptions)} in options</a></p>}
+        </section>
       </div>
-
-      <section className="worth" aria-label="What you are worth">
-        <strong>{inr(Math.round(worth))}</strong>
-        <p><span className={`chip ${way(sinceStart)}`}>{signed(sinceStart)}</span> since you started</p>
-        {portfolio && <p>{inr(portfolio.cashAvailable)} free to spend</p>}
-        {portfolio && portfolio.cashMargin > 0 && <p>{inr(portfolio.cashMargin)} locked for borrowed shares</p>}
-        {inOptions > 0 && <p><a className="link" href="#options">{inr(inOptions)} in options</a></p>}
-      </section>
-      {instrument && <Today instrument={instrument} listing={listing} quote={quote} />}
 
       <section className="stage" aria-label={`${symbol} market`}>
         {bars.length > 0 && limits ? (

@@ -30,6 +30,7 @@ routes:
   history: http://localhost:8087
   strategies: http://localhost:8088
   options: http://localhost:8089
+  agents: http://localhost:8090
 
 # Token buckets: `burst` requests at once, refilled at `per-second`. First matching rule wins.
 rate-limits:
@@ -40,6 +41,11 @@ rate-limits:
   - { path: /api/past, burst: 30, per-second: 5 }      # each one replays thousands of orders
   - { path: /api/sandbox, burst: 10, per-second: 4 }
   - { path: /api/options/deals, burst: 20, per-second: 5 } # each one is a ledger transaction
+  - { path: /api/agents/runs, burst: 30, per-second: 3 }   # watching a run: one request a second
+  - { path: /api/agents/research, burst: 3, per-second: 0.02 } # each run costs model calls: about one a minute
+  - { path: /api/agents/director, burst: 3, per-second: 0.02 }
+  - { path: /api/agents/skills/suggestions, burst: 3, per-second: 0.02 } # the coach: a few model calls each
+  - { path: /api/agents/evaluations, burst: 2, per-second: 0.002 } # an evaluation is many runs: a few an hour
   - { path: /, burst: 100, per-second: 50 }
 
 management:

@@ -288,3 +288,126 @@ export const capacityFrom = (arrivals: number, seconds: number) => arrivals + 1 
 /** A trading year: 252 days of 6.25 hours, like the NSE. Used to put any period on a yearly scale. */
 export const TRADING_YEAR_SECONDS = 252 * 6.25 * 3600;
 export const perYear = (periodSeconds: number) => TRADING_YEAR_SECONDS / periodSeconds;
+
+/**
+ * Least squares with the uncertainty of its answers. se: standard errors; t: how many standard errors from 0.
+ * |t| above about 2 = unlikely to be chance (95%). ci: 95% confidence intervals, normal approximation.
+ */
+export function fit(x: number[], y: number[]) {
+  const n = Math.min(x.length, y.length);
+  const { slope, intercept, r2 } = regression(x.slice(0, n), y.slice(0, n));
+  const mx = mean(x.slice(0, n));
+  const sxx = sum(x.slice(0, n).map((v) => (v - mx) ** 2));
+  const residual = sum(y.slice(0, n).map((v, i) => (v - intercept - slope * x[i]) ** 2));
+  const s2 = n > 2 ? residual / (n - 2) : NaN;
+  const seSlope = Math.sqrt(s2 / sxx);
+  const seIntercept = Math.sqrt(s2 * (1 / n + (mx * mx) / sxx));
+  return {
+    n, slope, intercept, r2, seSlope, seIntercept,
+    tSlope: slope / seSlope, tIntercept: intercept / seIntercept,
+    slopeCi: [slope - 1.96 * seSlope, slope + 1.96 * seSlope] as const,
+    interceptCi: [intercept - 1.96 * seIntercept, intercept + 1.96 * seIntercept] as const,
+  };
+}
+
+/** The standard normal distribution's cumulative probability (Abramowitz and Stegun 7.1.26, error below 1e-7). */
+export function normCdf(x: number) {
+  const t = 1 / (1 + 0.3275911 * Math.abs(x) / Math.SQRT2);
+  const poly = t * (0.254829592 + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))));
+  const erf = 1 - poly * Math.exp(-(x * x) / 2);
+  return x >= 0 ? (1 + erf) / 2 : (1 - erf) / 2;
+}
+
+/** Black-Scholes for a European option. years 0 = what it pays now. */
+export function blackScholes(kind: 'CALL' | 'PUT', spot: number, strike: number, years: number, rate: number, vol: number) {
+  if (years <= 0 || vol <= 0) return Math.max(0, kind === 'CALL' ? spot - strike : strike - spot);
+  const d1 = (Math.log(spot / strike) + (rate + (vol * vol) / 2) * years) / (vol * Math.sqrt(years));
+  const d2 = d1 - vol * Math.sqrt(years);
+  const k = strike * Math.exp(-rate * years);
+  return kind === 'CALL' ? spot * normCdf(d1) - k * normCdf(d2) : k * normCdf(-d2) - spot * normCdf(-d1);
+}
+
+/**
+ * What a market order of `quantity` would pay, eating through the book from the best price. levels: best first.
+ * left: shares nobody offers. cost: against the middle price, as a fraction (0.001 = 10 bp).
+ */
+export function walkBook(levels: Level[], quantity: number, mid: number) {
+  let left = quantity;
+  let paid = 0;
+  let used = 0;
+  for (const l of levels) {
+    if (left <= 0) break;
+    const n = Math.min(left, l.quantity);
+    paid += n * l.price;
+    left -= n;
+    used++;
+  }
+  const filled = quantity - left;
+  const average = filled ? paid / filled : NaN;
+  return { filled, left, average, levels: used, worst: used ? levels[used - 1].price : NaN, cost: Math.abs(average / mid - 1) };
+}
+
+/** Sample covariance matrix of series of equal length. */
+export function covariance(series: number[][]) {
+  const means = series.map(mean);
+  const n = series[0]?.length ?? 0;
+  return series.map((a, i) => series.map((b, j) => sum(a.map((v, k) => (v - means[i]) * (b[k] - means[j]))) / (n - 1)));
+}
+
+/** Return and risk of a mix. weights add up to what is invested; the rest is cash that earns `cash`. */
+export function mix(weights: number[], means: number[], cov: number[][], cash = 0) {
+  const invested = sum(weights);
+  const ret = sum(weights.map((w, i) => w * means[i])) + (1 - invested) * cash;
+  const variance = sum(weights.map((w, i) => sum(weights.map((v, j) => w * v * cov[i][j]))));
+  return { ret, risk: Math.sqrt(Math.max(0, variance)) };
+}
+
+/** Each holding's share of the total risk: w_i (Cov w)_i / variance. They add up to 1. */
+export function riskShares(weights: number[], cov: number[][]) {
+  const marginal = weights.map((_, i) => sum(weights.map((w, j) => w * cov[i][j])));
+  const variance = sum(weights.map((w, i) => w * marginal[i]));
+  return weights.map((w, i) => (variance ? (w * marginal[i]) / variance : 0));
+}
+
+/** A random generator with a seed, so pictures don't jump on every render. */
+export function seeded(seed: number) {
+  let s = seed % 2147483647 || 1;
+  return () => (s = (s * 16807) % 2147483647) / 2147483647;
+}
+
+/**
+ * Many random fully invested mixes without borrowing or selling short: their cloud's upper edge is the efficient
+ * frontier, the best return for each level of risk (Markowitz, 1952).
+ */
+export function frontier(means: number[], cov: number[][], count = 2000, seed = 7) {
+  const random = seeded(seed);
+  return Array.from({ length: count }, () => {
+    const raw = means.map(() => -Math.log(random())); // uniform over all mixes (Dirichlet 1)
+    const total = sum(raw);
+    const weights = raw.map((r) => r / total);
+    return { weights, ...mix(weights, means, cov) };
+  });
+}
+
+/** Normal random numbers from uniform ones (Box-Muller). */
+export function gaussian(random: () => number) {
+  return Math.sqrt(-2 * Math.log(random() || 1e-12)) * Math.cos(2 * Math.PI * random());
+}
+
+/**
+ * Where wealth could be after each of `steps` periods, if returns were normal with this drift and volatility per
+ * period: the given quantiles over `paths` simulated paths (Monte Carlo).
+ */
+export function fan(start: number, drift: number, vol: number, steps: number, paths = 2000, quantiles = [0.05, 0.25, 0.5, 0.75, 0.95], seed = 11) {
+  const random = seeded(seed);
+  const at: number[][] = Array.from({ length: steps + 1 }, () => []);
+  for (let p = 0; p < paths; p++) {
+    let value = start;
+    at[0].push(value);
+    for (let s = 1; s <= steps; s++) {
+      value *= Math.exp(drift - (vol * vol) / 2 + vol * gaussian(random));
+      at[s].push(value);
+    }
+  }
+  return quantiles.map((q) => at.map((values) => quantile(values, q)));
+}

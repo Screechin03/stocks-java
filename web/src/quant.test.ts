@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   amihud, autocorrelation, beta, bookShape, capacityFrom, correlation, cumulative, drawdown, histogram, jarqueBera, kurtosis,
   littlesLaw, mean, queueTime, quantile, regression, returns, rollSpread, roundTrips, scorecard, sharpe, skewness, sortino,
-  stdev, valueAtRisk, varianceRatio, type Fill,
+  stdev, valueAtRisk, varianceRatio, type Fill, fit, normCdf, blackScholes, walkBook, covariance, mix, riskShares, frontier, fan,
 } from './quant';
 
 /** The same "random" numbers every run. */
@@ -141,5 +141,56 @@ describe('queues', () => {
     expect(queueTime(90, 100)).toBeCloseTo(0.1);
     expect(queueTime(100, 100)).toBe(Infinity);
     expect(capacityFrom(90, 0.1)).toBeCloseTo(100);
+  });
+});
+
+describe('more tools', () => {
+  it('knows how sure a fit is', () => {
+    const x = noise(400, 5);
+    const y = x.map((v, i) => 0.5 + 2 * v + noise(400, 6)[i]);
+    const f = fit(x, y);
+    expect(f.slope).toBeCloseTo(2, 0);
+    expect(f.slopeCi[0]).toBeLessThan(2);
+    expect(f.slopeCi[1]).toBeGreaterThan(2);
+    expect(f.tIntercept).toBeGreaterThan(5);
+    const none = fit(x, noise(400, 8));
+    expect(Math.abs(none.tSlope)).toBeLessThan(3);
+  });
+  it('prices options like the textbook', () => {
+    expect(normCdf(0)).toBeCloseTo(0.5, 6);
+    expect(normCdf(1.96)).toBeCloseTo(0.975, 3);
+    expect(blackScholes('CALL', 100, 100, 1, 0.05, 0.2)).toBeCloseTo(10.4506, 3);
+    const call = blackScholes('CALL', 105, 100, 0.5, 0.065, 0.3);
+    const put = blackScholes('PUT', 105, 100, 0.5, 0.065, 0.3);
+    expect(call - put).toBeCloseTo(105 - 100 * Math.exp(-0.065 * 0.5), 6); // put-call parity
+    expect(blackScholes('PUT', 90, 100, 0, 0.065, 0.3)).toBe(10);
+  });
+  it('walks the book', () => {
+    const asks = [{ price: 101, quantity: 10 }, { price: 102, quantity: 10 }, { price: 105, quantity: 5 }];
+    const w = walkBook(asks, 15, 100);
+    expect([w.filled, w.left, w.levels, w.worst]).toEqual([15, 0, 2, 102]);
+    expect(w.average).toBeCloseTo((10 * 101 + 5 * 102) / 15);
+    expect(walkBook(asks, 40, 100).left).toBe(15);
+  });
+  it('adds up risk', () => {
+    const cov = [[0.04, 0.01], [0.01, 0.09]];
+    expect(covariance([[1, 2, 3, 4], [2, 4, 6, 8]])[0][1]).toBeCloseTo(10 / 3);
+    const m = mix([0.5, 0.5], [0.1, 0.2], cov);
+    expect(m.ret).toBeCloseTo(0.15);
+    expect(m.risk).toBeCloseTo(Math.sqrt(0.25 * 0.04 + 0.25 * 0.09 + 2 * 0.25 * 0.01));
+    expect(mix([0.5, 0], [0.1, 0.2], cov, 0.05).ret).toBeCloseTo(0.075); // half in cash
+    const shares = riskShares([0.5, 0.5], cov);
+    expect(shares[0] + shares[1]).toBeCloseTo(1);
+    expect(shares[1]).toBeGreaterThan(shares[0]);
+  });
+  it('draws a frontier and a fan', () => {
+    const cloud = frontier([0.1, 0.2], [[0.04, 0], [0, 0.09]], 500);
+    expect(cloud.every((p) => Math.abs(p.weights[0] + p.weights[1] - 1) < 1e-9)).toBe(true);
+    expect(Math.min(...cloud.map((p) => p.risk))).toBeLessThan(0.17); // diversification: below both alone (0.2, 0.3)
+    const [low, , middle, , high] = fan(100, 0, 0.01, 100, 2000);
+    expect(middle[100]).toBeCloseTo(100 * Math.exp(-0.005), -0.5);
+    expect(low[100]).toBeLessThan(middle[100]);
+    expect(high[100]).toBeGreaterThan(middle[100]);
+    expect(high[50] - low[50]).toBeLessThan(high[100] - low[100]); // uncertainty grows with time
   });
 });

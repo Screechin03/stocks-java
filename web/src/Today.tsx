@@ -20,10 +20,7 @@ export function Today({ instrument, listing, quote }: { instrument: Instrument; 
   const where = day && day.high > day.low ? ((quote.last - day.low) / (day.high - day.low)) * 100 : 50;
   return (
     <section className="today" aria-label={`${instrument.symbol} today`}>
-      <div className="about">
-        <h2>{instrument.name ?? instrument.symbol}</h2>
-        <p>{about(instrument, listing)}</p>
-      </div>
+      <p className="about">{instrument.name && instrument.name !== instrument.symbol && <b>{instrument.name}. </b>}{about(instrument, listing)}</p>
       {day && (
         <dl>
           {listing || day.previousClose

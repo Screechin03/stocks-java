@@ -91,6 +91,32 @@ export interface Dials { volatility: number; trendPerMinute: number; liquidity: 
 export interface MarketSettings { symbol: string; target: number; follows: boolean; dials: Dials }
 /** rate per year (0.065 = 6.5%), fear as a multiple of the usual volatility */
 export interface Economy { rate: number; fear: number }
+export type RunStage = 'THINKING' | 'AWAITING_APPROVAL' | 'RUNNING' | 'DEBRIEFING' | 'DONE' | 'FAILED' | 'CANCELLED' | 'REJECTED';
+/** who: the agent that said it (researcher, skeptic, planner, risk), or null for the code around them */
+export interface AgentEvent { n: number; at: string; who: string | null; type: 'thought' | 'tool' | 'result' | 'trial' | 'step' | 'note'; text: string; data: unknown }
+export interface Trial { n: number; rule: string; type: string; first: number; second: number; gain: number; held: number; worst: number; trips: number; by: 'researcher' | 'skeptic' }
+export interface Review { round: number; rule: string; why: string; accepted: boolean; objections: string[]; answered: boolean }
+export interface Slice { from: number; to: number; gain: number; held: number; worst: number; trips: number }
+export interface Finding {
+  symbol: string; period: string; goal: string; trials: Trial[]; chosen: Trial; why: string; agentChose: boolean;
+  seen: Slice; unseen: Slice; heldUp: boolean; verdict: string; curve: { time: number[]; worth: number[]; held: number[]; split: number };
+  reviews: Review[];
+}
+export interface PlanStep {
+  second: number; action: 'DIALS' | 'SHOCK' | 'ECONOMY'; symbol: string | null; volatility: number | null; trendPerMinute: number | null;
+  liquidity: number | null; spread: number | null; activity: number | null; percent: number | null; rate: number | null; fear: number | null; says: string;
+}
+export interface Plan { title: string; steps: PlanStep[]; expectation: string }
+export interface Measured { step: number; symbol: string; before: number; after: number; change: number; says: string }
+export interface RiskReview { round: number; title: string; approved: boolean; concerns: string[]; answered: boolean }
+export interface Directed {
+  brief: string; plan: Plan | null; startedAt: number | null; prices: Record<string, [number, number][]>; measured: Measured[]; debrief: string | null;
+  reviews: RiskReview[];
+}
+export interface AgentRun<R = unknown> {
+  id: string; kind: 'RESEARCH' | 'DIRECTOR' | 'EVAL' | 'COACH'; stage: RunStage; created: string; tokens: number; eventCount: number;
+  events: AgentEvent[]; result: R | null; error: string | null;
+}
 export interface Session { accessToken: string; username: string; expiresAt: string }
 
 export const isActive = (o: Order) => o.status === 'PENDING_NEW' || o.status === 'OPEN' || o.status === 'PARTIALLY_FILLED';
@@ -113,6 +139,20 @@ export class ApiError extends Error {
     super(message);
   }
 }
+
+/** What finishes a skill, checked by the server. percent: SMALL_LOSSES only. */
+export interface SkillGoal { kind: string; count: number; symbol: string | null; percent: number | null }
+/** page: where to do it, as in the address (#trade), or null */
+export interface SkillStep { text: string; page: string | null }
+/**
+ * suggested: written by the coach for you; it counts only what you did after createdAt. reason: why it was suggested.
+ * doneAt: when the server first saw it done; a done skill stays done. progress: e.g. "2 of 3 limit orders".
+ */
+export interface Skill {
+  id: string; suggested: boolean; name: string; teaches: string; reason: string | null; steps: SkillStep[]; goal: SkillGoal;
+  createdAt: string | null; doneAt: string | null; have: number; need: number; progress: string;
+}
+export interface SkillProfile { skills: Skill[]; done: number; total: number; coachReady: boolean; openSuggested: number; maxOpen: number }
 
 /** Set by App: what to do when the server says our token is no longer valid. */
 export const onExpired = { run: () => {} };
@@ -187,4 +227,15 @@ export const api = {
   shock: (symbol: string, percent: number) => call<MarketSettings>('POST', `/api/sandbox/${symbol}/shock`, { percent }),
   economy: () => call<Economy>('GET', '/api/options/economy'),
   setEconomy: (e: Economy) => call<Economy>('PUT', '/api/options/economy', e),
+  agentStatus: () => call<{ ready: boolean; model: string; memory: boolean }>('GET', '/api/agents/status'),
+  /** Reading the profile also checks it against what you did: the server marks what is newly done. */
+  skills: () => call<SkillProfile>('GET', '/api/agents/skills'),
+  suggestSkills: () => call<AgentRun<{ added: Skill[] }>>('POST', '/api/agents/skills/suggestions'),
+  dropSkill: (id: string) => call<void>('DELETE', `/api/agents/skills/${encodeURIComponent(id)}`),
+  research: (r: { symbol: string; period: string; goal: string; tries: number }) => call<AgentRun<Finding>>('POST', '/api/agents/research', r),
+  direct: (brief: string) => call<AgentRun<Directed>>('POST', '/api/agents/director', { brief }),
+  agentRun: <R,>(id: string, after: number) => call<AgentRun<R>>('GET', `/api/agents/runs/${id}?after=${after}`),
+  approve: (id: string) => call<AgentRun<Directed>>('POST', `/api/agents/runs/${id}/approve`),
+  reject: (id: string) => call<AgentRun<Directed>>('POST', `/api/agents/runs/${id}/reject`),
+  cancelRun: (id: string) => call<AgentRun>('POST', `/api/agents/runs/${id}/cancel`),
 };
